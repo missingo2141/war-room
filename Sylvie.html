@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Situation Clock</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<style>
+  /* ---------- Config-driven tokens ---------- */
+  :root{
+    --bg: #000000;
+    --red-lit: #ff3b30;
+    --red-glow: rgba(255, 59, 48, 0.55);
+    --red-ghost: rgba(255, 59, 48, 0.07);
+    --green-lit: #3dff8a;
+    --green-glow: rgba(61, 255, 138, 0.5);
+    --green-ghost: rgba(61, 255, 138, 0.07);
+    --label-color: rgba(255, 255, 255, 0.5);
+    --hairline: rgba(255, 255, 255, 0.08);
+  }
+
+  @font-face{
+    font-family: "digital";
+    src: local("DS-Digital"),
+         url("assets/digital.ttf") format("truetype");
+    font-display: swap;
+  }
+
+  *{ box-sizing: border-box; }
+
+  html, body{
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    font-family: "digital", "Courier New", monospace;
+  }
+
+  .clocks{
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .clock{
+    position: relative;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .clock:last-child{ border-bottom: none; }
+
+  .clock.red{ background: linear-gradient(180deg, rgba(255,59,48,0.05), rgba(255,59,48,0.02)); }
+  .clock.green{ background: linear-gradient(180deg, rgba(61,255,138,0.05), rgba(61,255,138,0.02)); }
+
+  .digits-wrap{
+    position: relative;
+    line-height: 1;
+  }
+
+  /* Ghost layer: permanent dim "88:88:88" segments, like an unlit LED display */
+  .ghost, .time{
+    grid-area: 1 / 1;
+    font-size: clamp(2.5rem, 15vw, 13vh);
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  /* When only one clock is shown (solo mode), let it fill the whole screen */
+  .clocks.solo .digits-wrap .ghost,
+  .clocks.solo .digits-wrap .time{
+    font-size: clamp(4rem, 22vw, 40vh);
+  }
+  .clocks.solo .location{
+    font-size: clamp(1.5rem, 4vw, 3rem);
+    margin-top: 1em;
+  }
+
+  .digits-wrap{ display: grid; }
+
+  .ghost{
+    color: var(--red-ghost);
+  }
+  .clock.green .ghost{ color: var(--green-ghost); }
+
+  .time{
+    color: var(--red-lit);
+    text-shadow: 0 0 12px var(--red-glow), 0 0 28px var(--red-glow);
+  }
+  .clock.green .time{
+    color: var(--green-lit);
+    text-shadow: 0 0 12px var(--green-glow), 0 0 28px var(--green-glow);
+  }
+
+  .colon{
+    opacity: 1;
+    transition: opacity 0.15s linear;
+  }
+  .colon.dim{ opacity: 0.25; }
+
+  .ampm{
+    font-size: 0.32em;
+    letter-spacing: 0.08em;
+    margin-left: 0.25em;
+    vertical-align: 0.5em;
+  }
+
+  .location{
+    margin-top: 0.6em;
+    font-family: "Helvetica Neue", Arial, sans-serif;
+    font-weight: 600;
+    font-size: clamp(1rem, 2.4vw, 1.6rem);
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--label-color);
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .colon{ transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="clocks" id="clocks"></div>
+
+<script>
+  // ---------------------------------------------------------------
+  // Edit this list to add, remove, or reorder clocks.
+  // label   : text shown under the time
+  // tz      : any IANA timezone name (e.g. "Europe/Stockholm"),
+  //           or "UTC" / "EPOCH" for raw unix time
+  // ---------------------------------------------------------------
+  const CLOCKS = [
+    { label: "Sydney",      tz: "Australia/Sydney" },
+    { label: "New York",    tz: "America/New_York" },
+    { label: "Los Angeles", tz: "America/Los_Angeles" },
+    { label: "London",      tz: "Europe/London" },
+    { label: "Stockholm",   tz: "Europe/Stockholm" },
+    { label: "Honolulu",    tz: "Pacific/Honolulu" }
+  ];
+
+  const container = document.getElementById("clocks");
+
+  // ---------------------------------------------------------------
+  // Show just one clock, full-screen, by adding ?clock=NAME to the URL.
+  // NAME matches the "label" above, case-insensitive, spaces optional.
+  // e.g. index.html?clock=sydney  or  index.html?clock=new-york
+  // With no parameter, all clocks show stacked as before.
+  // ---------------------------------------------------------------
+  const requested = new URLSearchParams(window.location.search)
+    .get("clock");
+
+  const normalize = s => s.toLowerCase().replace(/[\s-]/g, "");
+
+  let activeClocks = CLOCKS;
+  if (requested){
+    const match = CLOCKS.filter(c => normalize(c.label) === normalize(requested));
+    if (match.length) activeClocks = match;
+  }
+
+  if (activeClocks.length === 1){
+    container.classList.add("solo");
+  }
+
+  const state = activeClocks.map((cfg, i) => {
+    const el = document.createElement("div");
+    el.className = "clock " + (i % 2 === 0 ? "red" : "green");
+
+    el.innerHTML = `
+      <div class="digits-wrap">
+        <div class="ghost" aria-hidden="true">88:88:88<span class="ampm">AM</span></div>
+        <div class="time"><span class="h">--</span><span class="colon">:</span><span class="m">--</span><span class="colon">:</span><span class="s">--</span><span class="ampm ap">--</span></div>
+      </div>
+      <div class="location">${cfg.label}</div>
+    `;
+    container.appendChild(el);
+
+    return {
+      tz: cfg.tz,
+      hEl: el.querySelector(".h"),
+      mEl: el.querySelector(".m"),
+      sEl: el.querySelector(".s"),
+      apEl: el.querySelector(".ap"),
+      colons: el.querySelectorAll(".colon")
+    };
+  });
+
+  function pad(n){ return String(n).padStart(2, "0"); }
+
+  function getParts(tz){
+    const now = new Date();
+
+    if (tz === "EPOCH"){
+      const epoch = Math.floor(now.getTime() / 1000);
+      const s = String(epoch).padStart(6, "0").slice(-6);
+      return [s.slice(0,2), s.slice(2,4), s.slice(4,6), ""];
+    }
+
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hour12: true,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+    const parts = fmt.formatToParts(now).reduce((acc, p) => {
+      acc[p.type] = p.value;
+      return acc;
+    }, {});
+    // 12-hour format can report the hour as "12" already correctly,
+    // but pad single digits (e.g. "9") to two characters ourselves.
+    const hour = parts.hour.padStart(2, "0");
+    const ampm = (parts.dayPeriod || "").toUpperCase();
+    return [hour, parts.minute, parts.second, ampm];
+  }
+
+  function tick(){
+    state.forEach(clock => {
+      const [h, m, s, ap] = getParts(clock.tz);
+      clock.hEl.textContent = h;
+      clock.mEl.textContent = m;
+      clock.sEl.textContent = s;
+      clock.apEl.textContent = ap;
+    });
+  }
+
+  tick();
+  setInterval(tick, 1000);
+</script>
+
+</body>
+</html>
