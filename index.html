@@ -79,6 +79,16 @@
     user-select: none;
   }
 
+  /* When only one clock is shown (solo mode), let it fill the whole screen */
+  .clocks.solo .digits-wrap .ghost,
+  .clocks.solo .digits-wrap .time{
+    font-size: clamp(4rem, 22vw, 40vh);
+  }
+  .clocks.solo .location{
+    font-size: clamp(1rem, 3vw, 2rem);
+    margin-top: 1em;
+  }
+
   .digits-wrap{ display: grid; }
 
   .ghost{
@@ -138,7 +148,28 @@
 
   const container = document.getElementById("clocks");
 
-  const state = CLOCKS.map((cfg, i) => {
+  // ---------------------------------------------------------------
+  // Show just one clock, full-screen, by adding ?clock=NAME to the URL.
+  // NAME matches the "label" above, case-insensitive, spaces optional.
+  // e.g. index.html?clock=sydney  or  index.html?clock=new-york
+  // With no parameter, all clocks show stacked as before.
+  // ---------------------------------------------------------------
+  const requested = new URLSearchParams(window.location.search)
+    .get("clock");
+
+  const normalize = s => s.toLowerCase().replace(/[\s-]/g, "");
+
+  let activeClocks = CLOCKS;
+  if (requested){
+    const match = CLOCKS.filter(c => normalize(c.label) === normalize(requested));
+    if (match.length) activeClocks = match;
+  }
+
+  if (activeClocks.length === 1){
+    container.classList.add("solo");
+  }
+
+  const state = activeClocks.map((cfg, i) => {
     const el = document.createElement("div");
     el.className = "clock " + (i % 2 === 0 ? "red" : "green");
 
