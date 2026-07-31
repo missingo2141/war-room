@@ -85,7 +85,7 @@
     font-size: clamp(4rem, 22vw, 40vh);
   }
   .clocks.solo .location{
-    font-size: clamp(1rem, 3vw, 2rem);
+    font-size: clamp(1.5rem, 4vw, 3rem);
     margin-top: 1em;
   }
 
@@ -115,7 +115,7 @@
     margin-top: 0.6em;
     font-family: "Helvetica Neue", Arial, sans-serif;
     font-weight: 600;
-    font-size: clamp(0.7rem, 1.6vw, 1.1rem);
+    font-size: clamp(1rem, 2.4vw, 1.6rem);
     letter-spacing: 0.35em;
     text-transform: uppercase;
     color: var(--label-color);
@@ -219,19 +219,16 @@
   }
 
   function tick(){
-    const showColon = new Date().getMilliseconds() < 500;
-
     state.forEach(clock => {
       const [h, m, s] = getParts(clock.tz);
       clock.hEl.textContent = h;
       clock.mEl.textContent = m;
       clock.sEl.textContent = s;
-      clock.colons.forEach(c => c.classList.toggle("dim", !showColon));
     });
   }
 
   tick();
-  setInterval(tick, 200);
+  setInterval(tick, 1000);
 </script>
 
 </body>
