@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Droid Tycoon — Spawn Timers</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<style>
+  :root{
+    --bg: #05070c;
+    --panel-line: rgba(255,255,255,0.06);
+    --label: rgba(255,255,255,0.55);
+
+    --beskar: #cfd8e3;
+    --beskar-dim: rgba(207,216,227,0.08);
+
+    --mythic: #ff9d2e;
+    --mythic-dim: rgba(255,157,46,0.08);
+
+    --galactic: #4fc3ff;
+    --galactic-dim: rgba(79,195,255,0.08);
+
+    --alert: #ff2b3d;
+  }
+
+  *{ box-sizing: border-box; }
+
+  html, body{
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    font-family: "Helvetica Neue", Arial, sans-serif;
+  }
+
+  .board{
+    display: flex;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .panel{
+    position: relative;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-right: 1px solid var(--panel-line);
+    overflow: hidden;
+    transition: background-color 0.25s ease;
+  }
+  .panel:last-child{ border-right: none; }
+
+  .panel.beskar{ background: linear-gradient(180deg, var(--beskar-dim), transparent); }
+  .panel.mythic{ background: linear-gradient(180deg, var(--mythic-dim), transparent); }
+  .panel.galactic{ background: linear-gradient(180deg, var(--galactic-dim), transparent); }
+
+  .icon{
+    width: clamp(3rem, 8vw, 6rem);
+    height: clamp(3rem, 8vw, 6rem);
+    margin-bottom: 0.6em;
+    opacity: 0.95;
+  }
+  .icon svg{ width: 100%; height: 100%; display: block; }
+  .panel.beskar .icon{ color: var(--beskar); }
+  .panel.mythic .icon{ color: var(--mythic); }
+  .panel.galactic .icon{ color: var(--galactic); }
+
+  .name{
+    font-weight: 700;
+    font-size: clamp(1.1rem, 2.6vw, 2rem);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 0.3em;
+  }
+  .panel.beskar .name{ color: var(--beskar); }
+  .panel.mythic .name{ color: var(--mythic); }
+  .panel.galactic .name{ color: var(--galactic); }
+
+  .countdown{
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    font-size: clamp(3.5rem, 13vw, 9rem);
+    line-height: 1;
+    color: #ffffff;
+    letter-spacing: 0.02em;
+  }
+
+  .cadence{
+    margin-top: 0.6em;
+    font-size: clamp(0.75rem, 1.5vw, 1.1rem);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--label);
+  }
+
+  /* ---------- Sound toggle ---------- */
+  .sound-toggle{
+    position: absolute;
+    bottom: clamp(1rem, 3vh, 2rem);
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    padding: 0.4em 0.8em;
+    border-radius: 999px;
+    border: 1px solid var(--panel-line);
+    background: rgba(255,255,255,0.03);
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .sound-toggle .label{
+    font-size: clamp(0.65rem, 1.2vw, 0.9rem);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--label);
+  }
+  .switch{
+    position: relative;
+    width: 2.6em;
+    height: 1.5em;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.15);
+    transition: background-color 0.2s ease;
+    flex-shrink: 0;
+  }
+  .switch::after{
+    content: "";
+    position: absolute;
+    top: 0.15em; left: 0.15em;
+    width: 1.2em; height: 1.2em;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.2s ease;
+  }
+  .sound-toggle.on .switch{ background: currentColor; }
+  .panel.beskar .sound-toggle.on .switch{ color: var(--beskar); }
+  .panel.mythic .sound-toggle.on .switch{ color: var(--mythic); }
+  .panel.galactic .sound-toggle.on .switch{ color: var(--galactic); }
+  .sound-toggle.on .switch::after{ transform: translateX(1.1em); }
+
+  /* Urgent state: flashing as spawn approaches */
+  .panel.urgent{
+    animation: flashbg 0.6s ease-in-out infinite;
+  }
+  .panel.urgent .countdown{
+    color: var(--alert);
+    animation: pulseText 0.6s ease-in-out infinite;
+  }
+
+  @keyframes flashbg{
+    0%, 100% { background-color: rgba(255,43,61,0.05); }
+    50%      { background-color: rgba(255,43,61,0.22); }
+  }
+  @keyframes pulseText{
+    0%, 100% { transform: scale(1);    opacity: 1; }
+    50%      { transform: scale(1.06); opacity: 0.75; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .panel.urgent{ animation: none; background-color: rgba(255,43,61,0.15); }
+    .panel.urgent .countdown{ animation: none; }
+  }
+
+  @media (orientation: portrait){
+    .board{ flex-direction: column; }
+    .panel{ border-right: none; border-bottom: 1px solid var(--panel-line); }
+    .panel:last-child{ border-bottom: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="board" id="board"></div>
+
+<script>
+  // ---------------------------------------------------------------
+  // Each timer is defined by how many minutes it repeats within an
+  // hour, and which minute mark(s) within the hour it fires on.
+  // All fire on real wall-clock time (aligned to :00, :15, :45, etc.)
+  // so nothing needs to be started or reset manually.
+  //
+  // urgentAt : seconds remaining at which the flashing alert kicks in
+  // tone     : frequencies (Hz) for the chime played at spawn moment
+  // ---------------------------------------------------------------
+  const TIMERS = [
+    {
+      key: "beskar",
+      name: "Beskar Spawn",
+      cadence: "Every 15 minutes",
+      marks: [0, 15, 30, 45],
+      urgentAt: 30,
+      tone: [392, 523.25],
+      icon: `<svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round">
+        <path d="M50 8 L88 28 V72 L50 92 L12 72 V28 Z"/>
+        <path d="M50 8 V92 M12 28 L50 50 L88 28 M12 72 L50 50 L88 72" stroke-width="3" opacity="0.6"/>
+      </svg>`
+    },
+    {
+      key: "mythic",
+      name: "Mythic Spawn",
+      cadence: "Every 60 minutes",
+      marks: [0],
+      urgentAt: 30,
+      tone: [523.25, 659.25, 783.99],
+      icon: `<svg viewBox="0 0 100 100" fill="currentColor">
+        <path d="M50 4 L61 39 L98 39 L68 60 L79 96 L50 74 L21 96 L32 60 L2 39 L39 39 Z"/>
+      </svg>`
+    },
+    {
+      key: "galactic",
+      name: "Galactic Spawn",
+      cadence: "At :45 every hour",
+      marks: [45],
+      urgentAt: 30,
+      tone: [440, 349.23],
+      icon: `<svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="5">
+        <circle cx="50" cy="50" r="24" fill="currentColor" stroke="none"/>
+        <ellipse cx="50" cy="50" rx="46" ry="14" transform="rotate(-20 50 50)"/>
+      </svg>`
+    }
+  ];
+
+  const board = document.getElementById("board");
+
+  // ---------- Audio: short synthesized chime per timer, no files needed ----------
+  let audioCtx = null;
+  function getAudioCtx(){
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+  function playChime(freqs){
+    const ctx = getAudioCtx();
+    freqs.forEach((freq, i) => {
+      const start = ctx.currentTime + i * 0.14;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.35, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+      o.connect(g).connect(ctx.destination);
+      o.start(start);
+      o.stop(start + 0.4);
+    });
+  }
+  // Any first tap anywhere unlocks audio playback on iOS/Safari
+  document.addEventListener("touchend", () => getAudioCtx(), { once: true });
+  document.addEventListener("click", () => getAudioCtx(), { once: true });
+
+  const state = TIMERS.map(cfg => {
+    const el = document.createElement("div");
+    el.className = "panel " + cfg.key;
+    el.innerHTML = `
+      <div class="icon">${cfg.icon}</div>
+      <div class="name">${cfg.name}</div>
+      <div class="countdown">--:--</div>
+      <div class="cadence">${cfg.cadence}</div>
+      <div class="sound-toggle on" role="button" aria-label="Toggle sound for ${cfg.name}">
+        <span class="label">Sound</span>
+        <span class="switch"></span>
+      </div>
+    `;
+    board.appendChild(el);
+
+    const toggleEl = el.querySelector(".sound-toggle");
+    const entry = {
+      cfg,
+      el,
+      countdownEl: el.querySelector(".countdown"),
+      soundOn: true,
+      prevRemaining: null
+    };
+
+    toggleEl.addEventListener("click", () => {
+      entry.soundOn = !entry.soundOn;
+      toggleEl.classList.toggle("on", entry.soundOn);
+      getAudioCtx(); // treat this tap as the unlock gesture too
+    });
+
+    return entry;
+  });
+
+  function secondsUntilNextMark(marks){
+    const now = new Date();
+    const nowSeconds =
+      now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000;
+
+    let best = Infinity;
+    for (const mark of marks){
+      const markSeconds = mark * 60;
+      let diff = markSeconds - nowSeconds;
+      if (diff <= 0) diff += 3600; // next hour
+      if (diff < best) best = diff;
+    }
+    return best;
+  }
+
+  function formatMMSS(totalSeconds){
+    const s = Math.max(0, Math.ceil(totalSeconds));
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
+  }
+
+  function tick(){
+    state.forEach(entry => {
+      const remaining = secondsUntilNextMark(entry.cfg.marks);
+      entry.countdownEl.textContent = formatMMSS(remaining);
+      entry.el.classList.toggle("urgent", remaining <= entry.cfg.urgentAt);
+
+      // Detect the moment a spawn fires: remaining jumps back up
+      // after being near zero on the previous tick.
+      if (entry.prevRemaining !== null && remaining > entry.prevRemaining + 5){
+        if (entry.soundOn) playChime(entry.cfg.tone);
+      }
+      entry.prevRemaining = remaining;
+    });
+  }
+
+  tick();
+  setInterval(tick, 250);
+</script>
+
+</body>
+</html>
