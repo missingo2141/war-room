@@ -55,11 +55,12 @@
     position: relative;
     line-height: 1;
     display: grid;
+    font-size: clamp(4rem, 22vw, 40vh); /* fallback until JS fits it precisely */
   }
 
   .ghost, .time{
     grid-area: 1 / 1;
-    font-size: clamp(4rem, 22vw, 40vh);
+    font-size: 1em;
     letter-spacing: 0.04em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -96,6 +97,9 @@
 
 <script>
   const TZ = "Europe/Stockholm";
+  const clockEl = document.querySelector(".clock");
+  const wrapEl = document.querySelector(".digits-wrap");
+  const ghostEl = document.querySelector(".ghost");
   const hEl = document.querySelector(".h");
   const mEl = document.querySelector(".m");
   const sEl = document.querySelector(".s");
@@ -133,6 +137,32 @@
 
   tick();
   setInterval(tick, 1000);
+
+  // ---------------------------------------------------------------
+  // Measure-and-shrink sizing: guarantees the digits always fit
+  // within the screen on any device/orientation, instead of
+  // guessing a vw/vh percentage that only fits some screens.
+  // ---------------------------------------------------------------
+  function fitClock(){
+    const probe = 200; // arbitrary reference size in px
+    wrapEl.style.fontSize = probe + "px";
+
+    const availW = clockEl.clientWidth * 0.9;
+    const availH = clockEl.clientHeight * 0.6;
+    const measuredW = ghostEl.scrollWidth;
+    const measuredH = ghostEl.scrollHeight;
+    if (!measuredW || !measuredH) return;
+
+    const scale = Math.min(availW / measuredW, availH / measuredH);
+    wrapEl.style.fontSize = (probe * scale) + "px";
+  }
+
+  fitClock();
+  window.addEventListener("resize", fitClock);
+  window.addEventListener("orientationchange", () => setTimeout(fitClock, 50));
+  if (document.fonts && document.fonts.ready){
+    document.fonts.ready.then(fitClock);
+  }
 </script>
 
 </body>

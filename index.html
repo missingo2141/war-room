@@ -67,12 +67,14 @@
   .digits-wrap{
     position: relative;
     line-height: 1;
+    display: grid;
+    font-size: clamp(2.5rem, 15vw, 13vh); /* fallback until JS fits it precisely */
   }
 
   /* Ghost layer: permanent dim "88:88:88" segments, like an unlit LED display */
   .ghost, .time{
     grid-area: 1 / 1;
-    font-size: clamp(2.5rem, 15vw, 13vh);
+    font-size: 1em;
     letter-spacing: 0.04em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -80,16 +82,13 @@
   }
 
   /* When only one clock is shown (solo mode), let it fill the whole screen */
-  .clocks.solo .digits-wrap .ghost,
-  .clocks.solo .digits-wrap .time{
-    font-size: clamp(4rem, 22vw, 40vh);
+  .clocks.solo .digits-wrap{
+    font-size: clamp(4rem, 22vw, 40vh); /* fallback until JS fits it precisely */
   }
   .clocks.solo .location{
     font-size: clamp(1.5rem, 4vw, 3rem);
     margin-top: 1em;
   }
-
-  .digits-wrap{ display: grid; }
 
   .ghost{
     color: var(--red-ghost);
@@ -229,6 +228,39 @@
 
   tick();
   setInterval(tick, 1000);
+
+  // ---------------------------------------------------------------
+  // Measure-and-shrink sizing: guarantees the digits always fit
+  // within each clock's box, on any screen size or orientation,
+  // instead of guessing a vw/vh percentage that only fits some
+  // screens. Runs whenever layout could have changed.
+  // ---------------------------------------------------------------
+  function fitClocks(){
+    document.querySelectorAll(".clock").forEach(clockEl => {
+      const wrap = clockEl.querySelector(".digits-wrap");
+      const ghost = clockEl.querySelector(".ghost");
+      if (!wrap || !ghost) return;
+
+      const probe = 200; // arbitrary reference size in px
+      wrap.style.fontSize = probe + "px";
+
+      const availW = clockEl.clientWidth * 0.9;
+      const availH = clockEl.clientHeight * 0.6;
+      const measuredW = ghost.scrollWidth;
+      const measuredH = ghost.scrollHeight;
+      if (!measuredW || !measuredH) return;
+
+      const scale = Math.min(availW / measuredW, availH / measuredH);
+      wrap.style.fontSize = (probe * scale) + "px";
+    });
+  }
+
+  fitClocks();
+  window.addEventListener("resize", fitClocks);
+  window.addEventListener("orientationchange", () => setTimeout(fitClocks, 50));
+  if (document.fonts && document.fonts.ready){
+    document.fonts.ready.then(fitClocks);
+  }
 </script>
 
 </body>
