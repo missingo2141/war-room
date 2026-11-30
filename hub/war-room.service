@@ -1,0 +1,20 @@
+# systemd unit — copy to /etc/systemd/system/war-room.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now war-room
+[Unit]
+Description=War Room Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/war-room/hub
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+Environment=PORT=8080
+# Environment=ADMIN_PIN=1234
+DynamicUser=yes
+StateDirectory=war-room
+Environment=DATA_DIR=/var/lib/war-room
+
+[Install]
+WantedBy=multi-user.target

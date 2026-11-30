@@ -1,0 +1,97 @@
+# War Room Hub
+
+One small server on your network drives every wall iPad. Each iPad opens its own URL and shows whatever you assign to it in the admin panel: world clocks, game timers, repeating spawn timers or a message. Changes appear on the iPads straight away.
+
+It uses the same LED look as the original `war-room` pages: the `digital` font, dim "88:88:88" ghost segments and the red/green glow.
+
+```
+            ┌──────────────── Wi-Fi ────────────────┐
+  iPad 1  /d/1 ─┐                                   │
+  iPad 2  /d/2 ─┤   live push (Server-Sent Events)  │
+   ...          ├──────────────  War Room Hub ── /admin  ← your phone / laptop
+  iPad 6  /d/6 ─┘                (Node, port 8080)
+```
+
+## Run the server
+
+You need an always-on machine on the same network. It has **no dependencies** other than Node 18 or newer.
+
+**Windows Server (one shot):** extract the zip, open the `hub` folder and double-click `install.cmd`. It installs Node if needed, copies everything to `C:\WarRoom`, opens the firewall to your local network, and sets the server to start at boot and restart itself if it crashes. Run it again to update; your layouts are kept. Options: `.\install-windows.ps1 -Port 8080 -AdminPin 1234`, `-SharePhotos` (shares the photos folder as `\\<server>\WarRoomPhotos` so you can drop pictures in from your PC), or `-Uninstall`.
+
+**Plain Node**
+```bash
+cd hub
+node server.js            # PORT=8080 by default; ADMIN_PIN=1234 to lock the admin
+```
+
+**Docker:** `docker compose up -d` (state is kept in `./data`). **systemd:** see `war-room.service`.
+
+Give the server machine a **fixed IP** (a DHCP reservation on your router or UniFi controller). The iPads are pointed at that IP once and never touched again.
+
+Then open `http://<server-ip>:8080/admin`.
+
+## Updates from GitHub
+
+Once the `hub` folder is in your GitHub repo, the server can update itself. No git is needed on the server.
+
+1. **Put the hub in GitHub (once):** it lives in the `hub` folder of this repo.
+2. **Install with updates on:** run `.\install-windows.ps1 -AutoUpdate` once. It pulls from `missingo2141/war-room` on the `gh-pages` branch by default; use `-Repo` and `-Branch` to point it somewhere else.
+3. **To update later:** replace the `hub` folder in GitHub with the new one, then press **Settings → Updates → Update now** in the admin. With `-AutoUpdate` it also checks every night at 4:10am.
+
+The update downloads the repo, copies in the code only (never `data`, `photos` or your settings), and restarts the server. The iPads then reload by themselves. If something goes wrong, the details are in `C:\WarRoom\data\update.log`. To run it by hand: `powershell -ExecutionPolicy Bypass -File C:\WarRoom\update.ps1 -Force`.
+
+## Set up each iPad (once)
+
+1. Plug it into power permanently.
+2. **Settings → Display & Brightness → Auto-Lock → Never.**
+3. In Safari, open `http://<server-ip>:8080/d/1`. Use `/d/2`, `/d/3`, … on the other iPads.
+4. **Share → Add to Home Screen**, then launch it from the home screen. It opens full-screen with no address bar.
+5. Lock it to the app: **Settings → Accessibility → Guided Access → On**, open the War Room app and triple-click the Home button. This stops the app from being closed, a Home-button press, notifications and the screen saver.
+6. In the admin, press **Identify** on a display. That iPad shows its number in big green digits, so you know which one is which on the wall.
+
+You don't need to do anything else on the iPad. Everything after this is done from the admin.
+
+## What the admin can do
+
+| Section | What it does |
+|---|---|
+| **Displays** | Rename each iPad, pick its layout, **Customise…** it (a clickable map of its screen: click one panel, e.g. the middle clock of a triple, and change just that one; save it for this iPad only or for every iPad using that layout), Sleep/Wake, Identify, Reload, and see if it's online. **Shuffle…** rotates an iPad through layouts you choose, every 15 s to 1 h, in order or at random. |
+| **Timers** | Shared game timers (countdown or stopwatch): start, pause, reset, ±1 min. When a countdown hits zero, it can flash full screen and play a sound on the iPads showing it, or on all of them. |
+| **Alarms** | Alarm times with days of the week, a sound, a colour, and which iPads ring. When one goes off, the iPads flash full screen and repeat the sound until someone taps an iPad, or you press Stop or Snooze. |
+| **Task lists** | Shared to-do lists. Add, reorder and tick items from the admin, or tap an item on the wall iPad to tick it. |
+| **Layouts** | Screens made of 1–9 panels (listed below), arranged automatically, stacked, side by side or in a 2-column grid, with a live preview. **Restore starter layouts** brings back the built-in ones. |
+| **Wall & screensaver** | Tell it where each iPad hangs (rows × columns, landscape or portrait, gap size). It starts as 2 across × 3 down, with iPads 1–6 numbered left to right, top to bottom. Screensavers then span the whole wall as one picture. Start one now, run it for a minute, or run it automatically every N minutes. |
+| **Photos** | Drop JPEG/PNG pictures into the `photos` folder on the server (`C:\WarRoom\photos` on Windows; subfolders become albums), or upload them here. Uploads are shrunk to 2048 px so old iPads don't run out of memory. HEIC files are skipped (export as JPEG). |
+| **Scenes** | Save which layout every iPad is showing and switch the whole wall in one tap. |
+| **⚠ Send alert** | Put a big flashing message with a sound on any or all iPads ("DINNER", "GAME STARTS"). |
+| **Settings** | Nightly sleep/wake schedule and your home timezone. |
+
+### Panel types
+**Digital clock** (any timezone, `EPOCH`, 12/24 h, optional hourly chime or BBC-style pips) · **Analog clock** (optionally with the digital time underneath) · **Game timer** · **Countdown to a date** (shown as days + time, days, weeks, years/months/days, or total hours; can alert at zero) · **Age / time since** (years-months-days, years with ticking decimals, total days or total seconds, plus "next birthday in N days") · **Alarm clock** (time and next alarm) · **Task list** · **Today** (day, date, week number, month calendar) · **Progress** (how far through the day/week/month/year) · **Weather** (open-meteo.com, free, no key; needs the server to have internet): °C, °F, or both, with the unit beside every number; icon; optional conditions, high/low with rain chance, feels-like/humidity/wind, and a 1–4 day forecast; colour can follow the weather (sunny amber, rain blue, storm purple) · **Photo slideshow** (random or by name, 5 s–15 min, fill or fit, optional caption from the file name) · **Repeating spawn** · **Message**.
+
+Starter layouts: Single, Double and Triple clock; Zulu + Epoch; Analog clock and Analog trio; Today; Progress; Countdown to New Year; Age; Alarm clock; To-do list; Weather; Dashboard (clock, date, weather and tasks); Game timer; Droid Tycoon spawns.
+
+### Date line on clocks
+Digital, analog and alarm clocks can show no date, the day (MONDAY), the date (30 NOV), day + date (MON 30 NOV), the full date (MONDAY 30 NOVEMBER 2026), numbers (30/11/2026) or ISO (2026-11-30). Tick **large date** to make it big and bright.
+
+### Finding a timezone
+Every timezone box has a 🔍: type a city, town or country ("Dallas", "Japan", "Perth") and pick from the list. Each result shows its current time and UTC offset. Choosing one fills in the timezone and the label. Searching any place in the world needs the server to have internet; without it you still get matches from the built-in timezone names.
+
+### Screensavers
+Giant clock across all screens · scrolling ticker · bouncing logo · radar sweep · warp starfield · digital rain · colour waves · **photo wall** (a different photo on each screen, changing at staggered times) · **big picture** (one photo spread across the whole wall) · **retro FPS** (a Doom-style walk-through: one first-person view across all screens, with monsters, a gun and a status bar; all art is original) · or **cycle** through them all, 40 s each. Photo screensavers use the album and timing you pick on the Wall & screensaver card. Every iPad works out its own slice from its position on the wall map and the shared server time, so nothing has to be streamed between them. Only iPads placed on the wall map take part.
+
+### Sounds need one tap
+
+iOS only plays sound after someone has touched the screen since the page loaded. A faint **TAP FOR SOUND** appears in the corner of any iPad that has sounds set up but hasn't been tapped yet. After an automatic reload (code update or the 4 am refresh), tap each iPad once. Visual alerts always work without a tap.
+
+## Files
+
+```
+hub/
+  server.js          the whole server (no npm packages)
+  public/display.*   the iPad page
+  public/admin.html  the control panel
+  data/state.json    your layouts, timers, displays, scenes (created on first run)
+```
+
+The API is plain JSON under `/api/*`, e.g. `POST /api/timers/game/toggle`. You could trigger it from a Stream Deck, Home Assistant or a shortcut on your phone. If `ADMIN_PIN` is set, send it as the `x-pin` header.

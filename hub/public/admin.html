@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>War Room — Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+  @font-face{ font-family: "digital"; src: url("/digital.ttf") format("truetype"); }
+  :root{
+    --bg:#07090d; --panel:#0e1218; --panel2:#141a22; --line:rgba(255,255,255,0.08);
+    --text:#e6edf5; --muted:rgba(230,237,245,0.55); --red:#ff3b30; --green:#3dff8a; --amber:#ffb000; --blue:#4fc3ff;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  header{ position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+    padding:10px 20px; background:rgba(7,9,13,0.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  header h1{ margin:0; font:400 26px "digital", monospace; color:var(--red); letter-spacing:0.08em; text-shadow:0 0 12px rgba(255,59,48,0.5); }
+  header .clock{ font:400 22px "digital", monospace; color:var(--green); text-shadow:0 0 10px rgba(61,255,138,0.4); margin-left:auto; }
+  nav{ display:flex; gap:2px; flex-wrap:wrap; }
+  nav a{ color:var(--muted); text-decoration:none; padding:5px 9px; border-radius:6px; font-weight:600; font-size:12px; letter-spacing:0.05em; text-transform:uppercase; }
+  nav a:hover{ color:var(--text); background:var(--panel2); }
+  #alert-bar{ display:none; background:rgba(255,59,48,0.15); border-bottom:1px solid rgba(255,59,48,0.4); padding:8px 20px; }
+  #alert-bar.on{ display:block; }
+  main{ max-width:1240px; margin:0 auto; padding:20px; }
+  section{ margin-bottom:38px; scroll-margin-top:70px; }
+  h2{ font-size:13px; letter-spacing:0.25em; text-transform:uppercase; color:var(--muted); margin:0 0 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  h2 .spacer{ flex:1; }
+  h3{ font-size:12px; letter-spacing:0.2em; text-transform:uppercase; color:var(--muted); margin:18px 0 8px; }
+  .grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card.off{ opacity:0.7; }
+  .row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row + .row{ margin-top:8px; }
+  .badge{ font:400 20px "digital", monospace; color:var(--green); min-width:28px; }
+  .dot{ width:9px; height:9px; border-radius:50%; background:#555; display:inline-block; flex:none; }
+  .dot.on{ background:var(--green); box-shadow:0 0 8px var(--green); }
+  .dot.sleep{ background:var(--blue); box-shadow:0 0 8px var(--blue); }
+  .muted{ color:var(--muted); font-size:12px; }
+  .pill{ font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(255,176,0,0.12); color:#ffd27a; border:1px solid rgba(255,176,0,0.3); }
+  input, select, button, textarea{ font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:6px 9px; }
+  input[type=checkbox]{ width:auto; accent-color: var(--red); }
+  input:focus, select:focus{ outline:1px solid rgba(255,59,48,0.6); }
+  button{ cursor:pointer; font-weight:600; }
+  button:hover{ border-color:rgba(255,255,255,0.25); }
+  button:disabled{ opacity:0.4; cursor:default; }
+  button.primary{ background:rgba(255,59,48,0.15); border-color:rgba(255,59,48,0.5); color:#ffb3ae; }
+  button.go{ background:rgba(61,255,138,0.12); border-color:rgba(61,255,138,0.45); color:#b6ffd4; }
+  button.danger{ color:#ff8a82; }
+  button.small{ padding:3px 8px; font-size:12px; }
+  .grow{ flex:1; min-width:0; }
+  .name-input{ flex:1; min-width:0; font-weight:600; }
+  .readout{ font:400 52px/1 "digital", monospace; color:var(--red); text-shadow:0 0 12px rgba(255,59,48,0.5); margin:8px 0 10px; letter-spacing:0.04em; }
+  .readout.small{ font-size:34px; }
+  .readout.urgent{ animation:blink 0.6s steps(1) infinite; }
+  @keyframes blink{ 50%{ opacity:0.3; } }
+  .list .item{ display:flex; gap:8px; align-items:center; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); margin-bottom:8px; }
+  .editor{ display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:16px; }
+  @media (max-width:860px){ .editor{ grid-template-columns:1fr; } }
+  .pane{ border:1px solid var(--line); border-radius:8px; padding:10px; background:var(--panel2); margin-bottom:8px; }
+  .pane .row{ margin-top:6px; }
+  label.f{ display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; }
+  .preview-wrap{ position:sticky; top:0; }
+  .preview{ width:100%; aspect-ratio:4/3; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#000; }
+  .preview.portrait{ aspect-ratio:3/4; max-width:420px; }
+  .preview iframe{ width:100%; height:100%; border:0; }
+  dialog{ background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(1000px, 96vw); padding:18px; max-height:92vh; }
+  dialog::backdrop{ background:rgba(0,0,0,0.7); }
+  .toast{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line); padding:10px 16px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:100; }
+  .toast.show{ opacity:1; }
+  code{ background:var(--panel2); padding:1px 5px; border-radius:4px; }
+  .task{ display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--line); }
+  .task.done span{ text-decoration:line-through; color:var(--muted); }
+  .days label{ display:inline-flex; align-items:center; gap:3px; font-size:12px; margin-right:6px; }
+  .wallgrid{ display:grid; gap:10px; margin:10px 0; }
+  .wallcell{ background:#000; border:1px solid var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; }
+  .wallcell select{ width:80%; }
+  .wallpreview{ display:grid; background:#1a1a1a; padding:16px; border-radius:12px; }
+  .wallpreview iframe{ width:100%; height:100%; border:0; background:#000; border-radius:3px; display:block; }
+  .chips{ display:flex; flex-wrap:wrap; gap:6px; }
+  .zres{ max-height:50vh; overflow:auto; margin-top:10px; }
+  .zrow{ display:flex; gap:10px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:6px; cursor:pointer; background:var(--panel2); }
+  .zrow:hover{ border-color:rgba(255,59,48,0.6); }
+  .zrow .zt{ font:400 22px "digital", monospace; color:var(--green); min-width:70px; text-align:right; }
+  .screen{ display:flex; gap:4px; background:#000; border:1px solid var(--line); border-radius:10px; padding:4px; aspect-ratio:4/3; margin-bottom:10px; }
+  .screen.column{ flex-direction:column; } .screen.row{ flex-direction:row; } .screen.grid{ flex-wrap:wrap; }
+  .screen .sp{ flex:1 1 0; min-width:0; min-height:0; border:1px dashed rgba(255,255,255,0.15); border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:6px; cursor:pointer; font-size:12px; color:var(--muted); }
+  .screen.grid .sp{ flex:0 0 calc(50% - 2px); }
+  .screen .sp b{ display:block; font:400 18px "digital", monospace; letter-spacing:0.04em; margin-bottom:2px; }
+  .screen .sp:hover{ border-color:rgba(255,255,255,0.4); }
+  .screen .sp.sel{ border:2px solid var(--red); background:rgba(255,59,48,0.08); color:var(--text); }
+  .thumbs{ display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:8px; margin-top:10px; }
+  .thumb{ position:relative; aspect-ratio:4/3; background:#000 center/cover no-repeat; border-radius:6px; border:1px solid var(--line); }
+  .thumb button{ position:absolute; top:4px; right:4px; padding:1px 6px; font-size:11px; background:rgba(0,0,0,0.7); }
+  .thumb span{ position:absolute; left:0; right:0; bottom:0; font-size:10px; padding:2px 5px; background:rgba(0,0,0,0.6); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chips label{ display:inline-flex; gap:5px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>WAR ROOM</h1>
+  <nav>
+    <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+  </nav>
+  <button class="small" onclick="sendAlert()">⚠ Send alert</button>
+  <div class="clock" id="hdr-clock">--:--:--</div>
+</header>
+<div id="alert-bar"></div>
+
+<main>
+  <section id="displays">
+    <h2>Displays <span class="spacer"></span>
+      <button class="small" onclick="sleepAll(true)">Sleep all</button>
+      <button class="small" onclick="sleepAll(false)">Wake all</button>
+      <button class="small" onclick="addDisplay()">+ Add display</button>
+    </h2>
+    <div class="grid" id="display-list"></div>
+    <p class="muted">iPads register themselves the first time they open <code id="url-hint">/d/1</code>. Use a different number for each iPad.</p>
+  </section>
+
+  <section id="timers">
+    <h2>Timers <span class="spacer"></span><button class="small" onclick="editTimer()">+ New timer</button></h2>
+    <div class="grid" id="timer-list"></div>
+  </section>
+
+  <section id="alarms">
+    <h2>Alarms <span class="spacer"></span><button class="small" onclick="editAlarm()">+ New alarm</button></h2>
+    <div class="grid" id="alarm-list"></div>
+    <p class="muted">When an alarm goes off, the iPads flash full screen and play its sound until someone taps one or you press Stop. Put the "Alarm clock" layout on a display to show the time and the next alarm.</p>
+  </section>
+
+  <section id="lists">
+    <h2>Task lists <span class="spacer"></span><button class="small" onclick="newList()">+ New list</button></h2>
+    <div class="grid" id="list-list"></div>
+    <p class="muted">Add a "Task list" panel to a layout to show a list on the wall. Tapping an item on the iPad ticks it off.</p>
+  </section>
+
+  <section id="layouts">
+    <h2>Layouts <span class="spacer"></span>
+      <button class="small" onclick="act('POST','layouts/add-presets',null,'Starter layouts added')">+ Restore starter layouts</button>
+      <button class="small" onclick="editLayout()">+ New layout</button></h2>
+    <div class="list" id="layout-list"></div>
+  </section>
+
+  <section id="photos">
+    <h2>Photos <span class="spacer"></span>
+      <select id="ph-album" class="small"></select>
+      <button class="small" onclick="newAlbum()">+ New album</button>
+      <label class="small" style="display:inline-flex"><input type="file" id="ph-file" accept="image/*" multiple style="display:none" onchange="uploadPhotos(this.files)"><span class="pill" style="cursor:pointer;background:rgba(61,255,138,0.12);color:#b6ffd4;border-color:rgba(61,255,138,0.45)">⇪ Upload photos</span></label>
+    </h2>
+    <div class="card">
+      <div class="muted" id="ph-info">Loading…</div>
+      <div class="thumbs" id="ph-thumbs"></div>
+    </div>
+  </section>
+
+  <section id="wall">
+    <h2>Wall map &amp; screensaver</h2>
+    <div class="editor">
+      <div class="card">
+        <h3 style="margin-top:0">1 · Where each iPad hangs</h3>
+        <div class="row">
+          <label class="f">Columns<input type="number" id="w-cols" min="1" max="8" style="width:70px"></label>
+          <label class="f">Rows<input type="number" id="w-rows" min="1" max="6" style="width:70px"></label>
+          <label class="f">iPads mounted<select id="w-orient"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
+          <label class="f">Gap between screens<select id="w-gap">
+            <option value="0.05">Tiny</option><option value="0.15">Small (bezels)</option><option value="0.3">Medium</option><option value="0.6">Large</option><option value="1">Very large</option></select></label>
+        </div>
+        <div id="wall-grid" class="wallgrid"></div>
+        <div class="row"><button class="primary" onclick="saveWall()">Save wall</button>
+          <button onclick="identifyAll()">Identify all</button>
+          <span class="muted">Pick which display sits in each spot, as you see the wall.</span></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">2 · Screensaver across the wall</h3>
+        <div class="row">
+          <label class="f grow">Animation<select id="s-mode">
+            <option value="cycle">Cycle through all</option><option value="bigclock">Giant clock</option><option value="marquee">Scrolling ticker</option>
+            <option value="bounce">Bouncing logo</option><option value="radar">Radar sweep</option><option value="starfield">Warp starfield</option>
+            <option value="rain">Digital rain</option><option value="wave">Colour waves</option>
+            <option value="photowall">Photo wall (a different photo per screen)</option><option value="bigphoto">Big picture (one photo across the wall)</option>
+            <option value="fps">Retro FPS (Doom-style walk-through)</option></select></label>
+          <label class="f">Colour<select id="s-color"></select></label>
+          <label class="f">Speed<input type="number" id="s-speed" min="0.2" max="4" step="0.1" style="width:70px"></label>
+        </div>
+        <div class="row"><label class="f grow">Ticker / logo text<input id="s-text"></label></div>
+        <div class="row"><label class="f grow">Photos from<select id="s-album"></select></label>
+          <label class="f">Change photo every<select id="s-pint"><option value="6">6 sec</option><option value="12">12 sec</option><option value="20">20 sec</option><option value="30">30 sec</option><option value="60">1 min</option></select></label></div>
+        <div class="row">
+          <label class="row"><input type="checkbox" id="s-auto"> Run automatically every</label>
+          <input type="number" id="s-every" min="1" style="width:70px"> min for
+          <input type="number" id="s-dur" min="10" style="width:70px"> sec
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" onclick="saveSaver()">Save</button>
+          <button class="go" id="s-toggle" onclick="toggleSaver()">Start now</button>
+          <button onclick="startSaverFor(60)">Run 1 min</button>
+          <button onclick="previewWall()">Preview wall</button>
+        </div>
+        <p class="muted">Only displays placed on the wall map take part. Each iPad draws its own slice, in sync with the others.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="scenes">
+    <h2>Scenes</h2>
+    <p class="muted" style="margin-top:-6px">A scene remembers which layout every iPad is showing, so you can switch the whole wall in one tap.</p>
+    <div class="row" style="margin-bottom:10px">
+      <input id="scene-name" placeholder="Scene name, e.g. Game night" class="grow" style="max-width:320px">
+      <button class="primary" onclick="saveScene()">Save current wall as scene</button>
+    </div>
+    <div class="list" id="scene-list"></div>
+  </section>
+
+  <section id="settings">
+    <h2>Sleep schedule &amp; settings</h2>
+    <div class="card" style="max-width:640px">
+      <div class="row"><label class="row"><input type="checkbox" id="sch-enabled"> Put displays to sleep on a schedule</label></div>
+      <div class="row">
+        <label class="f">Sleep at<input type="time" id="sch-sleep"></label>
+        <label class="f">Wake at<input type="time" id="sch-wake"></label>
+        <label class="f grow">Home timezone<span class="row" style="flex-wrap:nowrap"><input id="set-tz" list="tz-list" placeholder="Australia/Sydney" class="grow">
+          <button class="small" onclick="pickZone(r => { $('#set-tz').value = r.tz; })">🔍 Search</button></span></label>
+      </div>
+      <div class="row"><button class="primary" onclick="saveSettings()">Save</button>
+        <span class="muted">Displays marked "ignore schedule" are left alone. The home timezone is used for alarms, schedules and panels with no timezone set.</span></div>
+    </div>
+    <div class="card" style="max-width:640px;margin-top:12px" id="upd">
+      <h3 style="margin-top:0">Updates</h3>
+      <div id="upd-info" class="muted">…</div>
+      <div class="row" style="margin-top:10px"><button onclick="checkUpdate()">Check for updates</button><button class="primary" id="upd-go" onclick="runUpdate()" disabled>Update now</button></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg"></dialog>
+<dialog id="dlg2"></dialog>
+<div class="toast" id="toast"></div>
+<datalist id="tz-list"></datalist>
+
+<script>
+let S = null;
+let offset = 0;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLORS = ['red','green','amber','blue','white','orange','purple'];
+const SWATCH = {red:'#ff3b30',green:'#3dff8a',amber:'#ffb000',blue:'#4fc3ff',white:'#e6edf5',orange:'#ff9d2e',purple:'#b48cff'};
+const SOUNDS = ['none','chime','beep','bell','siren','klaxon','pips','arcade'];
+const DAYN = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const ZONES = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['Australia/Sydney','Europe/London','America/New_York','America/Los_Angeles','Asia/Tokyo','UTC']).concat(['UTC','EPOCH']);
+$('#tz-list').innerHTML = ZONES.map(z => `<option value="${z}">`).join('');
+$('#s-color').innerHTML = COLORS.map(c => `<option>${c}</option>`).join('');
+
+const colorSelect = (id, v, attrs='') => `<select ${id ? `id="${id}"` : ''} ${attrs}>${COLORS.map(c=>`<option ${c===v?'selected':''}>${c}</option>`).join('')}</select>`;
+const soundSelect = (id, v, attrs='') => `<select ${id ? `id="${id}"` : ''} ${attrs}>${SOUNDS.map(s=>`<option ${s===v?'selected':''}>${s}</option>`).join('')}</select>`;
+
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
+
+async function api(method, url, body){
+  const res = await fetch('/api/' + url, { method, headers: { 'Content-Type':'application/json', 'x-pin': localStorage.getItem('wr-pin') || '' }, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 401){
+    const pin = prompt('Admin PIN');
+    if (pin === null) throw new Error('PIN required');
+    localStorage.setItem('wr-pin', pin);
+    return api(method, url, body);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(data.error || 'Error'); throw new Error(data.error); }
+  return data;
+}
+async function act(method, url, body, msg){ await api(method, url, body); if (msg) toast(msg); await load(true); }
+
+let lastStructure = '';
+async function load(force){
+  S = await api('GET', 'state');
+  offset = S.serverNow - Date.now();
+  const structure = JSON.stringify([S.displays.map(d => ({...d, lastSeen:0, shuffle:{...d.shuffle, index:0, at:0}})), S.layouts, S.timers.map(t=>[t.id,t.name,t.mode,t.duration,t.color,t.sound]),
+    S.scenes, S.settings, S.alarms, S.lists, S.wall, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
+  if (force || structure !== lastStructure){ lastStructure = structure; renderAll(); }
+  else renderStatus();
+}
+
+function ago(ms){
+  if (!ms) return 'never';
+  const s = Math.round((Date.now() + offset - ms) / 1000);
+  if (s < 60) return 'just now'; if (s < 3600) return Math.round(s/60) + ' min ago';
+  if (s < 86400) return Math.round(s/3600) + ' h ago'; return Math.round(s/86400) + ' d ago';
+}
+function deviceName(ua){
+  if (!ua) return '';
+  const m = ua.match(/OS (\d+)[_.](\d+)/); const v = m ? 'iOS ' + m[1] + '.' + m[2] : '';
+  return (/iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Macintosh/.test(ua) ? 'Mac/iPadOS' : 'Browser') + (v ? ' · ' + v : '');
+}
+const layoutName = id => { const l = S.layouts.find(x => x.id === id); return l ? l.name : '?'; };
+
+// ---------------- Displays ----------------
+function renderDisplays(){
+  const opts = id => S.layouts.map(l => `<option value="${esc(l.id)}" ${l.id===id?'selected':''}>${esc(l.name)}</option>`).join('');
+  $('#display-list').innerHTML = S.displays.length ? S.displays.map(d => {
+    const sh = d.shuffle || {};
+    return `
+    <div class="card" data-display="${esc(d.id)}">
+      <div class="row">
+        <span class="badge">${esc(d.id)}</span>
+        <input class="name-input" value="${esc(d.name)}" onchange="act('POST','displays/${esc(d.id)}',{name:this.value},'Renamed')">
+        <span class="dot" data-dot></span>
+      </div>
+      <div class="row muted" data-seen></div>
+      <div class="row">
+        ${sh.enabled
+          ? `<span class="pill">Shuffling ${sh.layouts.length} layouts · ${sh.interval}s</span><span class="muted grow" data-showing></span>`
+          : `<select class="grow" onchange="act('POST','displays/${esc(d.id)}',{layoutId:this.value},'Sent to display ${esc(d.id)}')">${opts(d.layoutId)}</select>`}
+      </div>
+      <div class="row">
+        <button class="small ${d.sleep?'go':''}" onclick="act('POST','displays/${esc(d.id)}',{sleep:${!d.sleep}})">${d.sleep?'Wake':'Sleep'}</button>
+        <button class="small" onclick="customise('${esc(d.id)}')">Customise…</button>
+        <button class="small" onclick="editShuffle('${esc(d.id)}')">Shuffle…</button>
+        ${sh.enabled ? `<button class="small" onclick="act('POST','displays/${esc(d.id)}/next')">Next ›</button>` : ''}
+        <button class="small" onclick="act('POST','displays/${esc(d.id)}/identify',null,'Showing ID on screen')">Identify</button>
+        <button class="small" onclick="act('POST','displays/${esc(d.id)}/reload',null,'Reloading')">Reload</button>
+        <a class="small muted" href="/d/${esc(d.id)}" target="_blank">open</a>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Forget display ${esc(d.id)}? It re-registers if it connects again.'))act('DELETE','displays/${esc(d.id)}')">✕</button>
+      </div>
+      <div class="row"><label class="row muted"><input type="checkbox" ${d.scheduleExempt?'checked':''} onchange="act('POST','displays/${esc(d.id)}',{scheduleExempt:this.checked})"> ignore sleep schedule</label></div>
+    </div>`; }).join('') : '<p class="muted">No displays yet — open <code>/d/1</code> on an iPad.</p>';
+}
+function addDisplay(){
+  const id = prompt('Display number or short name (e.g. 7)');
+  if (id) act('POST', 'displays/' + encodeURIComponent(id.trim()), {}, 'Added');
+}
+function sleepAll(sleep){ act('POST', 'sleep-all', { sleep }, sleep ? 'All displays asleep' : 'All displays awake'); }
+function identifyAll(){ S.displays.forEach(d => api('POST', 'displays/' + encodeURIComponent(d.id) + '/identify')); toast('Every iPad is showing its number'); }
+
+function editShuffle(id){
+  const d = S.displays.find(x => x.id === id), sh = d.shuffle || { layouts: [], interval: 60 };
+  const dlg = $('#dlg');
+  dlg.innerHTML = `
+    <h2>Shuffle — ${esc(d.name)}</h2>
+    <p class="muted">The display rotates through the layouts you tick. Choosing a single layout from the dropdown later turns shuffle off.</p>
+    <div class="chips">${S.layouts.map(l => `<label><input type="checkbox" value="${esc(l.id)}" ${sh.layouts.includes(l.id)?'checked':''}> ${esc(l.name)}</label>`).join('')}</div>
+    <div class="row" style="margin-top:12px">
+      <label class="f">Change every<select id="sh-int">
+        ${[[15,'15 seconds'],[30,'30 seconds'],[60,'1 minute'],[120,'2 minutes'],[300,'5 minutes'],[600,'10 minutes'],[1800,'30 minutes'],[3600,'1 hour']]
+          .map(([v,t]) => `<option value="${v}" ${v===sh.interval?'selected':''}>${t}</option>`).join('')}</select></label>
+      <label class="row"><input type="checkbox" id="sh-rand" ${sh.random?'checked':''}> random order</label>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="sh-save">Start shuffle</button>
+      ${sh.enabled ? '<button id="sh-off">Stop shuffle</button>' : ''}
+      <button onclick="$('#dlg').close()">Cancel</button>
+    </div>`;
+  dlg.showModal();
+  $('#sh-save').onclick = async () => {
+    const layouts = [...dlg.querySelectorAll('.chips input:checked')].map(i => i.value);
+    if (layouts.length < 2) return toast('Pick at least two layouts');
+    await act('POST', 'displays/' + encodeURIComponent(id), { shuffle: { enabled: true, layouts, interval: +$('#sh-int').value, random: $('#sh-rand').checked } }, 'Shuffle on');
+    dlg.close();
+  };
+  if ($('#sh-off')) $('#sh-off').onclick = async () => { await act('POST', 'displays/' + encodeURIComponent(id), { shuffle: { enabled: false } }, 'Shuffle off'); dlg.close(); };
+}
+
+// ---------------- Timers ----------------
+function renderTimers(){
+  $('#timer-list').innerHTML = S.timers.map(t => `
+    <div class="card" data-timer="${esc(t.id)}">
+      <div class="row"><strong class="grow">${esc(t.name)}</strong><span class="muted">${t.mode === 'stopwatch' ? 'stopwatch' : 'countdown ' + fmt(t.duration)}${t.sound && t.sound!=='none' ? ' · 🔔 ' + t.sound : ''}</span></div>
+      <div class="readout" data-readout style="color:${SWATCH[t.color]};text-shadow:0 0 12px ${SWATCH[t.color]}80">--:--</div>
+      <div class="row">
+        <button class="go" data-toggle onclick="act('POST','timers/${esc(t.id)}/toggle')">${t.running?'Pause':'Start'}</button>
+        <button onclick="act('POST','timers/${esc(t.id)}/reset')">Reset</button>
+        <button class="small" onclick="act('POST','timers/${esc(t.id)}/add',{seconds:-60})">−1m</button>
+        <button class="small" onclick="act('POST','timers/${esc(t.id)}/add',{seconds:60})">+1m</button>
+        <button class="small" onclick="act('POST','timers/${esc(t.id)}/add',{seconds:10})">+10s</button>
+      </div>
+      <div class="row">
+        <button class="small" onclick="editTimer('${esc(t.id)}')">Edit</button>
+        <button class="small" onclick="showTimerOn('${esc(t.id)}')">Show on…</button>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Delete timer?'))act('DELETE','timers/${esc(t.id)}')">✕</button>
+      </div>
+    </div>`).join('') || '<p class="muted">No timers.</p>';
+}
+function fmt(sec){
+  sec = Math.max(0, sec); const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
+  return (h ? h + ':' + String(m).padStart(2,'0') : String(m).padStart(2,'0')) + ':' + String(s).padStart(2,'0');
+}
+function parseDur(v){
+  const p = String(v).trim().split(':').map(Number);
+  if (p.some(isNaN)) return 600;
+  return p.reduce((a, b) => a * 60 + b, 0);
+}
+function editTimer(id){
+  const t = id ? S.timers.find(x => x.id === id) : { name:'', mode:'countdown', duration:600, urgentAt:30, color:'red', sound:'klaxon', flash:true, alertScope:'showing' };
+  const d = $('#dlg');
+  d.innerHTML = `
+    <h2>${id ? 'Edit timer' : 'New timer'}</h2>
+    <div class="row">
+      <label class="f grow">Name<input id="t-name" value="${esc(t.name)}" placeholder="e.g. Round"></label>
+      <label class="f">Type<select id="t-mode"><option value="countdown" ${t.mode==='countdown'?'selected':''}>Countdown</option><option value="stopwatch" ${t.mode==='stopwatch'?'selected':''}>Stopwatch (count up)</option></select></label>
+    </div>
+    <div class="row">
+      <label class="f">Length (h:mm:ss or mm:ss)<input id="t-dur" value="${fmt(t.duration)}"></label>
+      <label class="f">Flash panel in last (sec)<input id="t-urg" type="number" min="0" value="${t.urgentAt}"></label>
+      <label class="f">Colour${colorSelect('t-color', t.color)}</label>
+    </div>
+    <h3>When it hits zero</h3>
+    <div class="row">
+      <label class="f">Sound${soundSelect('t-sound', t.sound)}</label>
+      <label class="row"><input type="checkbox" id="t-flash" ${t.flash?'checked':''}> full-screen flash</label>
+      <label class="f">On<select id="t-scope"><option value="showing" ${t.alertScope!=='all'?'selected':''}>displays showing this timer</option><option value="all" ${t.alertScope==='all'?'selected':''}>every display</option></select></label>
+    </div>
+    <div class="row" style="margin-top:14px"><button class="primary" id="t-save">Save</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  d.showModal();
+  $('#t-save').onclick = async () => {
+    const body = { name: $('#t-name').value || 'Timer', mode: $('#t-mode').value, duration: parseDur($('#t-dur').value),
+      urgentAt: +$('#t-urg').value, color: $('#t-color').value, sound: $('#t-sound').value, flash: $('#t-flash').checked, alertScope: $('#t-scope').value };
+    if (id) await act('PUT', 'timers/' + id, body, 'Saved'); else await act('POST', 'timers', body, 'Timer created');
+    d.close();
+  };
+}
+async function showTimerOn(timerId){
+  const t = S.timers.find(x => x.id === timerId);
+  let l = S.layouts.find(l => l.panels.length === 1 && l.panels[0].type === 'timer' && l.panels[0].timerId === timerId);
+  const which = prompt(`Show "${t.name}" on which display? (${S.displays.map(d=>d.id).join(', ')})`);
+  if (!which) return;
+  if (!l){ const r = await api('POST', 'layouts', { name: t.name + ' timer', direction:'auto', panels:[{ type:'timer', timerId }] }); l = { id: r.id }; }
+  await act('POST', 'displays/' + encodeURIComponent(which.trim()), { layoutId: l.id }, 'Sent');
+}
+
+// ---------------- Alarms ----------------
+function renderAlarms(){
+  $('#alarm-list').innerHTML = S.alarms.map(a => {
+    const next = S.nextAlarms[a.id];
+    const days = !a.days.length || a.days.length === 7 ? 'Every day' : a.days.join() === '1,2,3,4,5' ? 'Weekdays' : a.days.join() === '0,6' ? 'Weekends' : a.days.map(d => DAYN[d]).join(' ');
+    const ringing = S.alerts.some(x => x.source === 'alarm:' + a.id);
+    return `<div class="card" style="${a.enabled?'':'opacity:.65'}">
+      <div class="row"><strong class="grow">${esc(a.label)}</strong>
+        <label class="row muted"><input type="checkbox" ${a.enabled?'checked':''} onchange="act('PUT','alarms/${esc(a.id)}',{enabled:this.checked})"> on</label></div>
+      <div class="readout small" style="color:${SWATCH[a.color]};text-shadow:0 0 12px ${SWATCH[a.color]}80">${esc(a.time)}</div>
+      <div class="muted">${days} · 🔔 ${esc(a.sound)} · ${a.displays.length ? 'displays ' + a.displays.join(', ') : 'all displays'}</div>
+      <div class="muted">${a.snoozeUntil > Date.now()+offset ? 'Snoozed until ' + new Date(a.snoozeUntil).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : next ? 'Next: ' + new Date(next).toLocaleString([], {weekday:'short', hour:'2-digit', minute:'2-digit'}) : ''}</div>
+      <div class="row" style="margin-top:8px">
+        ${ringing ? `<button class="primary" onclick="act('POST','alarms/${esc(a.id)}/stop',null,'Stopped')">Stop</button><button onclick="act('POST','alarms/${esc(a.id)}/snooze',{minutes:9},'Snoozed 9 min')">Snooze</button>` : ''}
+        <button class="small" onclick="editAlarm('${esc(a.id)}')">Edit</button>
+        <button class="small" onclick="act('POST','alarms/${esc(a.id)}/test',null,'Testing on the wall')">Test</button>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Delete alarm?'))act('DELETE','alarms/${esc(a.id)}')">✕</button>
+      </div></div>`;
+  }).join('') || '<p class="muted">No alarms.</p>';
+}
+function displayChips(selected){
+  return `<div class="chips">${S.displays.map(d => `<label><input type="checkbox" value="${esc(d.id)}" ${selected.includes(d.id)?'checked':''}> ${esc(d.id)} · ${esc(d.name)}</label>`).join('')}</div>
+    <div class="muted" style="margin-top:4px">None ticked = all displays.</div>`;
+}
+function editAlarm(id){
+  const a = id ? S.alarms.find(x => x.id === id) : { label:'Alarm', time:'07:00', days:[1,2,3,4,5], enabled:true, sound:'bell', color:'amber', duration:300, displays:[] };
+  const d = $('#dlg');
+  d.innerHTML = `
+    <h2>${id ? 'Edit alarm' : 'New alarm'}</h2>
+    <div class="row">
+      <label class="f grow">Label<input id="a-label" value="${esc(a.label)}"></label>
+      <label class="f">Time<input type="time" id="a-time" value="${esc(a.time)}"></label>
+      <label class="f">Sound${soundSelect('a-sound', a.sound)}</label>
+      <label class="f">Colour${colorSelect('a-color', a.color)}</label>
+      <label class="f">Ring for (sec)<input type="number" id="a-dur" value="${a.duration}" style="width:90px"></label>
+    </div>
+    <h3>Days</h3>
+    <div class="days">${[1,2,3,4,5,6,0].map(n => `<label><input type="checkbox" value="${n}" ${a.days.includes(n)?'checked':''}> ${DAYN[n]}</label>`).join('')}
+      <span class="muted">(none = every day)</span></div>
+    <h3>Ring on</h3>
+    <div id="a-disp">${displayChips(a.displays)}</div>
+    <div class="row" style="margin-top:14px"><button class="primary" id="a-save">Save</button><button id="a-try">Preview sound here</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  d.showModal();
+  $('#a-try').onclick = () => adminSound($('#a-sound').value);
+  $('#a-save').onclick = async () => {
+    const body = { label: $('#a-label').value, time: $('#a-time').value, sound: $('#a-sound').value, color: $('#a-color').value, duration: +$('#a-dur').value,
+      days: [...d.querySelectorAll('.days input:checked')].map(i => +i.value), displays: [...d.querySelectorAll('#a-disp input:checked')].map(i => i.value), enabled: true };
+    if (id) await act('PUT', 'alarms/' + id, body, 'Saved'); else await act('POST', 'alarms', body, 'Alarm created');
+    d.close();
+  };
+}
+
+// ---------------- Alerts ----------------
+function renderAlertBar(){
+  const bar = $('#alert-bar');
+  const live = S.alerts.filter(a => a.until > Date.now() + offset);
+  bar.classList.toggle('on', live.length > 0);
+  bar.innerHTML = live.length ? `<div class="row"><strong>⚠ ${live.length} alert${live.length>1?'s':''} on the wall:</strong>
+    ${live.map(a => `<span class="pill">${esc(a.title)}${a.sub ? ' · ' + esc(a.sub) : ''}</span>
+      <button class="small" onclick="act('DELETE','alerts/${a.id}')">Dismiss</button>
+      ${a.alarmId ? `<button class="small" onclick="act('POST','alarms/${esc(a.alarmId)}/snooze',{minutes:9},'Snoozed')">Snooze 9m</button>` : ''}`).join('')}
+    <span class="grow"></span><button class="small" onclick="act('POST','alerts/dismiss-all')">Dismiss all</button></div>` : '';
+}
+function sendAlert(){
+  const d = $('#dlg');
+  d.innerHTML = `
+    <h2>Send an alert to the wall</h2>
+    <div class="row">
+      <label class="f grow">Big text<input id="x-title" placeholder="e.g. DINNER" maxlength="60"></label>
+      <label class="f grow">Small text<input id="x-sub" placeholder="optional"></label>
+    </div>
+    <div class="row">
+      <label class="f">Sound${soundSelect('x-sound', 'chime')}</label>
+      <label class="f">Colour${colorSelect('x-color', 'red')}</label>
+      <label class="f">Show for (sec)<input type="number" id="x-sec" value="20" style="width:80px"></label>
+      <label class="row"><input type="checkbox" id="x-flash" checked> flash</label>
+    </div>
+    <h3>Show on</h3>${displayChips([])}
+    <div class="row" style="margin-top:14px"><button class="primary" id="x-send">Send</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  d.showModal();
+  $('#x-title').focus();
+  $('#x-send').onclick = async () => {
+    await act('POST', 'alerts', { title: $('#x-title').value || 'ALERT', sub: $('#x-sub').value, sound: $('#x-sound').value, color: $('#x-color').value,
+      seconds: +$('#x-sec').value, flash: $('#x-flash').checked, displays: [...d.querySelectorAll('.chips input:checked')].map(i => i.value) }, 'Alert sent');
+    d.close();
+  };
+}
+// Hear a sound from the admin page (same synth as the iPads)
+let actx;
+function adminSound(name){
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  const c = actx, t0 = c.currentTime + 0.02;
+  const tone = (f, s, d, type='sine', v=0.3, f2) => { const o=c.createOscillator(), g=c.createGain(); o.type=type; o.frequency.setValueAtTime(f,s); if(f2) o.frequency.linearRampToValueAtTime(f2,s+d);
+    g.gain.setValueAtTime(0.0001,s); g.gain.exponentialRampToValueAtTime(v,s+0.015); g.gain.exponentialRampToValueAtTime(0.0001,s+d); o.connect(g); g.connect(c.destination); o.start(s); o.stop(s+d+0.05); };
+  const S2 = {
+    chime: () => [523.25,659.25,783.99,1046.5].forEach((f,i)=>tone(f,t0+i*0.14,0.5,'sine',0.35)),
+    beep: () => { for (let i=0;i<3;i++) tone(880,t0+i*0.22,0.13,'square',0.12); },
+    bell: () => [0,0.9].forEach(dt => { tone(880,t0+dt,1.6,'sine',0.3); tone(1760,t0+dt,0.9,'sine',0.12); tone(2640,t0+dt,0.5,'sine',0.06); }),
+    siren: () => { for (let i=0;i<2;i++){ tone(600,t0+i,0.5,'triangle',0.25,1300); tone(1300,t0+i+0.5,0.5,'triangle',0.25,600); } },
+    klaxon: () => { for (let i=0;i<3;i++){ tone(220,t0+i*0.55,0.4,'sawtooth',0.14); tone(277,t0+i*0.55,0.4,'square',0.08); } },
+    pips: () => { for (let i=0;i<5;i++) tone(1000,t0+i,0.1,'sine',0.3); tone(1000,t0+5,0.5,'sine',0.3); },
+    arcade: () => [523,659,784,1047,1319,1568,2093].forEach((f,i)=>tone(f,t0+i*0.06,0.09,'square',0.1))
+  };
+  if (S2[name]) S2[name]();
+}
+
+// ---------------- Task lists ----------------
+function renderLists(){
+  $('#list-list').innerHTML = S.lists.map(l => `
+    <div class="card">
+      <div class="row"><input class="name-input" value="${esc(l.name)}" onchange="act('PUT','lists/${esc(l.id)}',{name:this.value})">
+        <span class="muted">${l.items.filter(i=>!i.done).length} open</span></div>
+      <div style="margin:8px 0">${l.items.map((it, i) => `
+        <div class="task ${it.done?'done':''}">
+          <input type="checkbox" ${it.done?'checked':''} onchange="act('PUT','lists/${esc(l.id)}/items/${it.id}',{done:this.checked})">
+          <span class="grow" ondblclick="renameTask('${esc(l.id)}','${it.id}')">${esc(it.text)}</span>
+          <button class="small" onclick="act('POST','lists/${esc(l.id)}/items/${it.id}/move',{dir:-1})" ${i===0?'disabled':''}>↑</button>
+          <button class="small" onclick="act('POST','lists/${esc(l.id)}/items/${it.id}/move',{dir:1})" ${i===l.items.length-1?'disabled':''}>↓</button>
+          <button class="small danger" onclick="act('DELETE','lists/${esc(l.id)}/items/${it.id}')">✕</button>
+        </div>`).join('') || '<div class="muted">Empty.</div>'}</div>
+      <form class="row" onsubmit="event.preventDefault(); const i=this.querySelector('input'); if(i.value.trim()) act('POST','lists/${esc(l.id)}/items',{text:i.value}).then(()=>{ const n=document.querySelector('[data-add=&quot;${esc(l.id)}&quot;]'); n && n.focus(); }); ">
+        <input class="grow" placeholder="Add a task and press Enter" data-add="${esc(l.id)}"><button class="small">Add</button></form>
+      <div class="row">
+        <button class="small" onclick="act('POST','lists/${esc(l.id)}/clear-done',null,'Cleared')">Clear done</button>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Delete this list?'))act('DELETE','lists/${esc(l.id)}')">Delete list</button>
+      </div>
+    </div>`).join('') || '<p class="muted">No lists.</p>';
+}
+function newList(){ const n = prompt('List name, e.g. Shopping'); if (n) act('POST', 'lists', { name: n }, 'List created'); }
+function renameTask(lid, iid){
+  const it = S.lists.find(l => l.id === lid).items.find(i => i.id === iid);
+  const t = prompt('Edit task', it.text); if (t) act('PUT', `lists/${lid}/items/${iid}`, { text: t });
+}
+
+// ---------------- Layouts ----------------
+const TYPE_LABEL = { clock:'Digital clock', analog:'Analog clock', timer:'Game timer', countdown:'Countdown to date', age:'Age / time since',
+  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
+function panelSummary(p){
+  switch (p.type) {
+    case 'clock': return `🕐 ${p.label} (${p.tz})`;
+    case 'analog': return `🕰 ${p.label}`;
+    case 'timer': { const t = S.timers.find(x => x.id === p.timerId); return `⏱ ${t ? t.name : '(missing timer)'}`; }
+    case 'spawn': return `↻ ${p.label} @ ${p.marks.map(m=>':'+String(m).padStart(2,'0')).join(' ')}`;
+    case 'countdown': return `⏳ ${p.label} → ${p.target.replace('T',' ')}`;
+    case 'age': return `🎂 ${p.label} since ${p.birth.slice(0,10)}`;
+    case 'alarm': return '⏰ Alarm clock';
+    case 'tasks': { const l = S.lists.find(x => x.id === p.listId); return `☑ ${l ? l.name : '(missing list)'}`; }
+    case 'date': return '📅 Today';
+    case 'photos': return '🖼 Photos' + (p.album ? ' · ' + p.album : '');
+    case 'progress': return '▰ ' + p.bars.join('/');
+    case 'weather': return `☁ ${p.label}`;
+    default: return `✉ "${p.text}"`;
+  }
+}
+function renderLayouts(){
+  $('#layout-list').innerHTML = S.layouts.map(l => {
+    const on = S.displays.filter(d => d.layoutId === l.id && !(d.shuffle && d.shuffle.enabled)).map(d => d.id);
+    const sh = S.displays.filter(d => d.shuffle && d.shuffle.enabled && d.shuffle.layouts.includes(l.id)).map(d => d.id);
+    return `<div class="item">
+      <div class="grow"><strong>${esc(l.name)}</strong><div class="muted">${l.panels.map(p => esc(panelSummary(p))).join(' &nbsp;·&nbsp; ') || 'empty'}</div></div>
+      ${on.length ? `<span class="muted">on ${on.map(esc).join(', ')}</span>` : ''}
+      ${sh.length ? `<span class="muted">shuffle ${sh.map(esc).join(', ')}</span>` : ''}
+      <button class="small" onclick="editLayout('${esc(l.id)}')">Edit</button>
+      <button class="small" onclick="copyLayout('${esc(l.id)}')">Copy</button>
+      <button class="small danger" onclick="if(confirm('Delete layout?'))act('DELETE','layouts/${esc(l.id)}')">✕</button>
+    </div>`;
+  }).join('');
+}
+async function copyLayout(id){
+  const l = S.layouts.find(x => x.id === id);
+  await act('POST', 'layouts', { ...l, name: l.name + ' copy' }, 'Copied');
+}
+
+let draft = null, draftId = null, draftDisplay = null;
+// Customise what one iPad shows: opens its current layout with the screen map
+function customise(displayId){
+  const d = S.displays.find(x => x.id === displayId);
+  const lid = S.showing[displayId] || d.layoutId;
+  if (!S.layouts.find(l => l.id === lid)) return toast('Pick a layout for this display first');
+  editLayout(lid, displayId);
+}
+function usersOf(lid){ return S.displays.filter(d => d.layoutId === lid || (d.shuffle && d.shuffle.enabled && d.shuffle.layouts.includes(lid))); }
+function editLayout(id, displayId){
+  draftId = id || null; draftDisplay = displayId || null; focus = null;
+  draft = id ? JSON.parse(JSON.stringify(S.layouts.find(l => l.id === id)))
+             : { name: 'New layout', direction: 'auto', panels: [{ type:'clock', label:'Sydney', tz:'Australia/Sydney', color:'red', showSeconds:true, dateFormat:'daydate', dateLarge:false, hour12:false, chime:'none' }] };
+  const d = $('#dlg');
+  d.innerHTML = `
+    <h2>${draftDisplay ? 'Customise display ' + esc(draftDisplay) + ' — ' + esc(S.displays.find(x=>x.id===draftDisplay).name) : id ? 'Edit layout' : 'New layout'}</h2>
+    <div class="editor">
+      <div>
+        <div class="row">
+          <label class="f grow">Name<input id="l-name" value="${esc(draft.name)}"></label>
+          <label class="f">Arrange<select id="l-dir">
+            ${['auto','column','row','grid'].map(x=>`<option ${x===draft.direction?'selected':''} value="${x}">${{auto:'Auto',column:'Stacked',row:'Side by side',grid:'2-column grid'}[x]}</option>`).join('')}
+          </select></label>
+        </div>
+        <div class="row muted" style="margin-top:10px">Click a panel to edit just that one. <a href="#" id="l-showall" onclick="event.preventDefault();syncDraft();focus=null;renderPanels()" style="color:var(--muted)">show all panels</a></div>
+        <div id="l-screen" class="screen"></div>
+        <div id="l-panels"></div>
+        <div class="row">
+          <select id="l-addtype">${Object.entries(TYPE_LABEL).map(([k,v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+          <button class="small" onclick="addPanel($('#l-addtype').value)">+ Add panel</button>
+        </div>
+        <div class="row" style="margin-top:16px" id="l-save">${saveButtons(id)}</div>
+      </div>
+      <div class="preview-wrap">
+        <div class="row" style="margin-bottom:6px"><span class="muted grow">Live preview ${id ? '(updates on save)' : '(save to preview)'}</span>
+          <button class="small" onclick="$('#pv').classList.toggle('portrait')">Rotate</button></div>
+        <div class="preview" id="pv">${id ? `<iframe src="/preview?layout=${encodeURIComponent(id)}"></iframe>` : ''}</div>
+      </div>
+    </div>`;
+  renderPanels();
+  d.showModal();
+}
+function defaultPanel(type){
+  const y = new Date().getFullYear() + 1;
+  return {
+    clock: { type, label:'London', tz:'Europe/London', color:'red', showSeconds:true, dateFormat:'daydate', dateLarge:false, hour12:false, chime:'none' },
+    analog: { type, label:'Sydney', tz:'Australia/Sydney', color:'red', showSeconds:true, dateFormat:'day', dateLarge:false, showDigital:true },
+    timer: { type, timerId: S.timers[0] ? S.timers[0].id : '' },
+    countdown: { type, label:'New Year', target: y + '-01-01T00:00', tz:'', format:'auto', color:'green', sound:'chime', flash:true },
+    age: { type, label:'Age', birth:'1990-01-01T00:00', tz:'', format:'ymd', color:'amber' },
+    alarm: { type, alarmId:'', color:'red', showSeconds:false, dateFormat:'daydate', dateLarge:false },
+    tasks: { type, listId: S.lists[0] ? S.lists[0].id : '', color:'amber', showDone:true },
+    date: { type, tz:'', color:'red', showCalendar:true },
+    progress: { type, tz:'', color:'amber', bars:['day','week','month','year'] },
+    weather: { type, label:'Sydney', lat:-33.87, lon:151.21, units:'C', color:'auto', showHiLo:true, showCondition:true, showDetails:true, showForecast:true, days:3 },
+    spawn: { type, label:'Spawn', marks:[0,15,30,45], urgentAt:30, color:'orange', sound:'none', flash:false, tz:'' },
+    message: { type, text:'STAND BY', color:'amber', blink:false },
+    photos: { type, album:'', interval:20, order:'random', fit:'cover', caption:false, color:'white' }
+  }[type];
+}
+function addPanel(type){ syncDraft(); draft.panels.push(defaultPanel(type)); focus = draft.panels.length - 1; renderPanels(); }
+
+// Small field helpers for the panel editor
+const DATE_OPTS = [['none','No date'],['day','Day (MONDAY)'],['date','Date (30 NOV)'],['daydate','Day + date (MON 30 NOV)'],['full','Full (MONDAY 30 NOVEMBER 2026)'],['numeric','Numbers (30/11/2026)'],['iso','ISO (2026-11-30)']];
+const F = {
+  text: (i, k, label, v, extra='') => `<label class="f grow">${label}<input data-k="${k}" data-i="${i}" value="${esc(v)}" ${extra}></label>`,
+  num: (i, k, label, v, w=90) => `<label class="f">${label}<input type="number" step="any" data-k="${k}" data-i="${i}" value="${esc(v)}" style="width:${w}px"></label>`,
+  tz: (i, v, label='Timezone', blank=false) => `<label class="f grow">${label}<span class="row" style="flex-wrap:nowrap"><input class="grow" data-k="tz" data-i="${i}" list="tz-list" value="${esc(v)}" ${blank?'placeholder="home timezone"':''}>
+    <button class="small" title="Search by city or country" onclick="findZone(${i})">🔍</button></span></label>`,
+  color: (i, v) => `<label class="f">Colour<select data-k="color" data-i="${i}">${COLORS.map(c=>`<option ${c===v?'selected':''}>${c}</option>`).join('')}</select></label>`,
+  sound: (i, k, label, v) => `<label class="f">${label}<select data-k="${k}" data-i="${i}">${SOUNDS.map(s=>`<option ${s===v?'selected':''}>${s}</option>`).join('')}</select></label>`,
+  check: (i, k, label, v) => `<label class="row muted"><input type="checkbox" data-k="${k}" data-i="${i}" ${v?'checked':''}> ${label}</label>`,
+  select: (i, k, label, v, opts) => `<label class="f">${label}<select data-k="${k}" data-i="${i}">${opts.map(([val,t])=>`<option value="${esc(val)}" ${val===v?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`,
+  dt: (i, k, label, v) => `<label class="f">${label}<input type="datetime-local" data-k="${k}" data-i="${i}" value="${esc(v)}"></label>`
+};
+// A clickable map of the screen: click a panel to edit just that one
+let focus = null;
+function screenMode(l){
+  const n = l.panels.length;
+  if (l.direction === 'grid') return n > 2 ? 'grid' : 'row';
+  if (l.direction !== 'auto') return l.direction;
+  if (n >= 4) return 'grid';
+  return n > 1 && l.panels.every(p => ['timer','spawn','analog'].includes(p.type)) ? 'row' : 'column';
+}
+function panelShort(p){
+  switch (p.type) {
+    case 'clock': case 'analog': return [p.label || p.tz, p.tz];
+    case 'timer': { const t = S.timers.find(x => x.id === p.timerId); return [t ? t.name : '?', 'timer']; }
+    case 'countdown': return [p.label, 'countdown'];
+    case 'age': return [p.label, 'age'];
+    case 'tasks': { const l = S.lists.find(x => x.id === p.listId); return [l ? l.name : '?', 'task list']; }
+    case 'weather': return [p.label, 'weather'];
+    case 'spawn': return [p.label, 'spawn'];
+    case 'message': return [p.text, 'message'];
+    case 'photos': return [p.album || 'Photos', 'slideshow'];
+    default: return [TYPE_LABEL[p.type] || p.type, ''];
+  }
+}
+function renderScreen(){
+  const el = $('#l-screen'); if (!el) return;
+  syncDraftSoft();
+  el.className = 'screen ' + screenMode(draft);
+  el.innerHTML = draft.panels.map((p, i) => { const [a, b] = panelShort(p);
+    return `<div class="sp ${focus===i?'sel':''}" style="${p.color && SWATCH[p.color] ? `color:${focus===i?'':SWATCH[p.color]}` : ''}" onclick="focusPanel(${i})"><b>${esc(a)}</b>${esc(b)}</div>`; }).join('');
+  $('#l-showall').style.display = focus === null ? 'none' : '';
+}
+function focusPanel(i){ syncDraft(); focus = (focus === i ? null : i); renderPanels(); }
+function syncDraftSoft(){ if ($('#l-name') && document.querySelector('#l-panels [data-k]')) syncDraft(); }
+function renderPanels(){
+  $('#l-panels').innerHTML = draft.panels.map((p, i) => {
+    if (focus !== null && focus !== i) return '';
+    let f = '';
+    switch (p.type) {
+      case 'clock': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
+        <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || (p.showDay ? 'daydate' : 'none'),DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}</div>
+        <div class="row">${F.check(i,'showSeconds','seconds',p.showSeconds)}${F.check(i,'hour12','12-hour',p.hour12)}
+        ${F.sound(i,'chime','Hourly chime',p.chime || 'none')}</div>`; break;
+      case 'analog': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
+        <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'day',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}
+        ${F.check(i,'showDigital','digital time under it',p.showDigital !== false)}${F.check(i,'showSeconds','second hand',p.showSeconds)}</div>`; break;
+      case 'timer': f = `<div class="row">${F.select(i,'timerId','Timer',p.timerId,S.timers.map(t=>[t.id,t.name]))}<span class="muted">Colour, length and sound are set on the timer.</span></div>`; break;
+      case 'countdown': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'target','Counting down to',p.target)}</div>
+        <div class="row">${F.select(i,'format','Show as',p.format,[['auto','Days + hh:mm:ss'],['days','Days'],['weeks','Weeks + days'],['ymd','Years / months / days'],['hours','Total hours']])}
+        ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>
+        <div class="row">${F.sound(i,'sound','Sound at zero',p.sound)}${F.check(i,'flash','full-screen flash at zero',p.flash)}</div>`; break;
+      case 'age': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'birth','Born / since',p.birth)}</div>
+        <div class="row">${F.select(i,'format','Show as',p.format,[['ymd','Years, months, days'],['years','Years (ticking decimals)'],['days','Total days'],['seconds','Total seconds']])}
+        ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>`; break;
+      case 'alarm': f = `<div class="row">${F.select(i,'alarmId','Show next alarm from',p.alarmId,[['','any alarm']].concat(S.alarms.map(a=>[a.id,a.label+' '+a.time])))}${F.color(i,p.color)}${F.check(i,'showSeconds','seconds',p.showSeconds)}</div>
+        <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'daydate',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}</div>`; break;
+      case 'tasks': f = `<div class="row">${F.select(i,'listId','List',p.listId,S.lists.map(l=>[l.id,l.name]))}${F.color(i,p.color)}${F.check(i,'showDone','show ticked items',p.showDone)}</div>`; break;
+      case 'date': f = `<div class="row">${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}${F.check(i,'showCalendar','month calendar',p.showCalendar)}</div>`; break;
+      case 'progress': f = `<div class="row">${['day','week','month','year'].map(b => `<label class="row muted"><input type="checkbox" data-bar="${b}" data-i="${i}" ${p.bars.includes(b)?'checked':''}> ${b}</label>`).join('')}
+        ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>`; break;
+      case 'weather': f = `<div class="row">${F.text(i,'label','Label',p.label)}<button class="small" onclick="findPlace(${i})">Find place…</button></div>
+        <div class="row">${F.num(i,'lat','Latitude',p.lat)}${F.num(i,'lon','Longitude',p.lon)}
+          ${F.select(i,'units','Units',p.units,[['C','°C'],['F','°F'],['CF','°C with °F under'],['FC','°F with °C under']])}
+          ${F.select(i,'color','Colour',p.color,[['auto','Auto (matches the weather)']].concat(COLORS.map(c=>[c,c])))}</div>
+        <div class="row">${F.check(i,'showCondition','conditions (sunny, rain…)',p.showCondition !== false)}${F.check(i,'showHiLo','high / low',p.showHiLo !== false)}
+          ${F.check(i,'showDetails','feels like, humidity, wind',p.showDetails !== false)}${F.check(i,'showForecast','forecast',p.showForecast !== false)}
+          ${F.select(i,'days','Forecast days',String(p.days || 3),[['1','1'],['2','2'],['3','3'],['4','4']])}</div>
+        <div class="muted">From open-meteo.com. Needs the server to have internet; refreshes every 15 min.</div>`; break;
+      case 'spawn': f = `<div class="row">${F.text(i,'label','Label',p.label)}<label class="f">Minute marks<input data-k="marks" data-i="${i}" value="${esc(p.marks.join(', '))}" size="12"></label>${F.color(i,p.color)}</div>
+        <div class="row">${F.num(i,'urgentAt','Flash in last (sec)',p.urgentAt)}${F.sound(i,'sound','Sound',p.sound)}${F.check(i,'flash','full-screen flash',p.flash)}</div>`; break;
+      case 'photos': f = `<div class="row">${F.select(i,'album','Album',p.album,[['','All photos (main folder)']].concat(Object.keys(PH.albums||{}).filter(a=>a).map(a=>[a,a])))}
+        ${F.select(i,'interval','Change every',String(p.interval),[['5','5 sec'],['10','10 sec'],['20','20 sec'],['30','30 sec'],['60','1 min'],['300','5 min'],['900','15 min']])}</div>
+        <div class="row">${F.select(i,'order','Order',p.order,[['random','Random'],['name','By file name']])}${F.select(i,'fit','Fit',p.fit,[['cover','Fill the screen (crop)'],['contain','Whole photo (black bars)']])}
+        ${F.check(i,'caption','show file name as caption',p.caption)}</div>`; break;
+      default: f = `<div class="row">${F.text(i,'text','Text',p.text)}${F.color(i,p.color)}${F.check(i,'blink','blink',p.blink)}</div>`;
+    }
+    return `<div class="pane"><div class="row"><strong class="grow">${i+1}. ${TYPE_LABEL[p.type] || p.type}</strong>
+      <button class="small" onclick="movePanel(${i},-1)" ${i===0?'disabled':''}>↑</button>
+      <button class="small" onclick="movePanel(${i},1)" ${i===draft.panels.length-1?'disabled':''}>↓</button>
+      <button class="small danger" onclick="syncDraft();draft.panels.splice(${i},1);focus=null;renderPanels()">✕</button></div>${f}</div>`;
+  }).join('');
+  $('#l-panels').querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { syncDraft(); renderScreen(); }));
+  renderScreen();
+}
+function syncDraft(){
+  draft.name = $('#l-name').value; draft.direction = $('#l-dir').value;
+  document.querySelectorAll('#l-panels [data-k]').forEach(el => {
+    const p = draft.panels[+el.dataset.i], k = el.dataset.k;
+    if (el.type === 'checkbox') p[k] = el.checked;
+    else if (k === 'marks') p[k] = el.value.split(/[ ,]+/).filter(Boolean).map(Number);
+    else if (el.type === 'number' || k === 'days') p[k] = +el.value;
+    else p[k] = el.value;
+  });
+  draft.panels.forEach((p, i) => {
+    // only when this panel's boxes are on screen (the screen map can hide the others)
+    if (p.type === 'progress' && document.querySelector(`#l-panels [data-bar][data-i="${i}"]`))
+      p.bars = [...document.querySelectorAll(`#l-panels [data-bar][data-i="${i}"]:checked`)].map(x => x.dataset.bar);
+  });
+}
+function movePanel(i, dir){ syncDraft(); const [p] = draft.panels.splice(i, 1); draft.panels.splice(i + dir, 0, p); if (focus === i) focus = i + dir; renderPanels(); }
+function saveButtons(id){
+  const others = id ? usersOf(id).filter(d => d.id !== draftDisplay) : [];
+  if (draftDisplay && others.length) return `<button class="primary" onclick="saveForThisDisplay()">Save for display ${esc(draftDisplay)} only</button>
+    <button onclick="saveLayout()">Save for all ${others.length + 1} displays using “${esc(draft.name)}”</button><button onclick="$('#dlg').close()">Close</button>`;
+  return `<button class="primary" onclick="saveLayout()">Save</button><button onclick="$('#dlg').close()">Close</button>`;
+}
+async function saveForThisDisplay(){
+  syncDraft();
+  const d = S.displays.find(x => x.id === draftDisplay);
+  const r = await api('POST', 'layouts', { ...draft, name: draft.name.replace(/ · .*$/, '') + ' · ' + d.name });
+  await act('POST', 'displays/' + encodeURIComponent(d.id), { layoutId: r.id }, 'Saved as a copy just for ' + d.name);
+  editLayout(r.id, d.id);
+}
+async function saveLayout(){
+  syncDraft();
+  if (draftId) { await act('PUT', 'layouts/' + draftId, draft, 'Saved — displays updated'); }
+  else { const r = await api('POST', 'layouts', draft); toast('Layout created'); await load(true); editLayout(r.id); }
+}
+function findPlace(i){
+  syncDraft();
+  pickZone(r => { Object.assign(draft.panels[i], { label: r.label, lat: +(+r.lat).toFixed(3), lon: +(+r.lon).toFixed(3) }); renderPanels(); },
+    { places: true, initial: draft.panels[i].label });
+}
+function findZone(i){
+  syncDraft();
+  const p = draft.panels[i];
+  pickZone(r => { p.tz = r.tz; if (['clock','analog'].includes(p.type)) p.label = r.label; renderPanels(); }, { initial: p.label || '' });
+}
+
+// ---------------- City / country timezone search ----------------
+// Instant matches from the browser's own timezone list (works offline), plus
+// any town, city or country worldwide via the server (needs internet).
+const ZONE_WORDS = ZONES.filter(z => z !== 'EPOCH').map(z => ({ tz: z, words: z.toLowerCase().replace(/_/g, ' ').replace(/\//g, ' ') }));
+const tzTime = tz => { try { return new Date(Date.now() + offset).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+const tzDay = tz => { try { return new Date(Date.now() + offset).toLocaleDateString('en-GB', { timeZone: tz, weekday: 'short' }); } catch (e) { return ''; } };
+const tzOffsetText = tz => { try { const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(new Date()).find(x => x.type === 'timeZoneName'); return p ? p.value.replace('GMT', 'UTC') : ''; } catch (e) { return ''; } };
+function pickZone(cb, opts = {}){
+  const d = $('#dlg2');
+  d.innerHTML = `<h2>${opts.places ? 'Find a place' : 'Find a timezone'} <span class="spacer"></span><button class="small" onclick="$('#dlg2').close()">✕</button></h2>
+    <input id="z-q" class="grow" style="width:100%" placeholder="Type a city, town or country — e.g. Dallas, Japan, Perth" value="${esc(opts.initial || '')}">
+    <div class="zres" id="z-res"></div>`;
+  d.showModal();
+  const q = $('#z-q'); q.focus(); q.select();
+  let timer = null, seq = 0;
+  const row = (r) => `<div class="zrow" data-r='${esc(JSON.stringify(r))}'>
+      <span class="zt">${tzTime(r.tz)}</span>
+      <div class="grow"><strong>${esc(r.title)}</strong><div class="muted">${esc(r.sub)}</div></div>
+      <span class="muted">${esc(tzDay(r.tz))} · ${esc(tzOffsetText(r.tz))}</span></div>`;
+  const draw = (local, online, status) => {
+    $('#z-res').innerHTML = (online.length ? online.map(row).join('') : '') + (local.length ? (online.length ? '<h3>Timezones</h3>' : '') + local.map(row).join('') : '') +
+      (status ? `<p class="muted">${status}</p>` : '');
+    $('#z-res').querySelectorAll('.zrow').forEach(el => el.onclick = () => { d.close(); cb(JSON.parse(el.dataset.r)); });
+  };
+  const search = async () => {
+    const text = q.value.trim().toLowerCase(), my = ++seq;
+    const local = opts.places || text.length < 2 ? [] : ZONE_WORDS.filter(z => z.words.includes(text)).slice(0, 12).map(z => {
+      const city = z.tz.split('/').pop().replace(/_/g, ' ');
+      return { tz: z.tz, label: city, title: city, sub: z.tz };
+    });
+    draw(local, [], text.length >= 2 ? 'Searching places…' : 'Type at least 2 letters.');
+    if (text.length < 2) return;
+    try {
+      const r = await api('GET', 'geocode?q=' + encodeURIComponent(q.value.trim()));
+      if (my !== seq) return;
+      const online = (r.results || []).filter(x => x.timezone).map(x => ({ tz: x.timezone, label: x.name, lat: x.lat, lon: x.lon,
+        title: x.name + (x.code && x.code.startsWith('PCL') ? ' (country)' : ''), sub: [x.admin1, x.country].filter(Boolean).join(', ') + ' — ' + x.timezone }));
+      draw(local, online, r.offline ? 'Place search needs the server to have internet — showing timezone names only.' : (!online.length && !local.length ? 'No matches.' : ''));
+    } catch (e) { if (my === seq) draw(local, [], 'Place search unavailable.'); }
+  };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { const first = $('#z-res .zrow'); if (first) first.click(); } });
+  search();
+}
+
+// ---------------- Photos ----------------
+let PH = { albums: { '': [] }, dir: '' };
+async function loadPhotos(){
+  PH = await api('GET', 'photos');
+  const sel = $('#ph-album'), cur = sel.value;
+  const names = Object.keys(PH.albums);
+  sel.innerHTML = names.map(a => `<option value="${esc(a)}">${a ? esc(a) : 'Main folder'} (${PH.albums[a].length})</option>`).join('');
+  if (names.includes(cur)) sel.value = cur;
+  renderPhotos();
+}
+function renderPhotos(){
+  const album = $('#ph-album').value || '';
+  const list = PH.albums[album] || [];
+  const total = Object.values(PH.albums).reduce((a, l) => a + l.length, 0);
+  $('#ph-info').innerHTML = `Drop pictures into <code>${esc(PH.dir)}</code> on the server (subfolders become albums) or upload them here. ` +
+    `${total} photo${total === 1 ? '' : 's'} in total. Use JPEG or PNG; uploads here are shrunk to 2048 px so the old iPads cope. ` +
+    (PH.skipped ? `<b style="color:#ffd27a">${PH.skipped} HEIC file${PH.skipped>1?'s are':' is'} skipped — iPads can't show HEIC; export them as JPEG.</b>` : '');
+  const path = n => '/photo/' + (album ? encodeURIComponent(album) + '/' : '') + encodeURIComponent(n);
+  $('#ph-thumbs').innerHTML = list.slice(0, 200).map(n => `<div class="thumb" style="background-image:url('${path(n)}')">
+      <button onclick="delPhoto('${esc((album ? album + '/' : '') + n).replace(/'/g, "\\'")}')">✕</button><span>${esc(n)}</span></div>`).join('') +
+    (list.length > 200 ? `<p class="muted">…and ${list.length - 200} more</p>` : '') + (list.length ? '' : '<p class="muted">No photos in this album yet.</p>');
+}
+$('#ph-album').addEventListener('change', renderPhotos);
+function newAlbum(){
+  const n = (prompt('Album name (creates a subfolder)') || '').replace(/[^\w .-]/g, '').trim();
+  if (!n) return;
+  PH.albums[n] = PH.albums[n] || [];
+  $('#ph-album').insertAdjacentHTML('beforeend', `<option value="${esc(n)}">${esc(n)} (0)</option>`);
+  $('#ph-album').value = n; renderPhotos();
+  toast('Upload photos into it now');
+}
+async function delPhoto(file){
+  if (!confirm('Delete ' + file + ' from the server?')) return;
+  await api('DELETE', 'photos?file=' + encodeURIComponent(file)); toast('Deleted'); loadPhotos();
+}
+// Shrink each photo in the browser before sending: big phone photos would crash old iPads
+function shrink(file){
+  return new Promise(resolve => {
+    if (!/^image\/(jpeg|png|webp|heic|heif)/.test(file.type) && !/\.(heic|heif)$/i.test(file.name)) return resolve({ blob: file, name: file.name });
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const max = 2048, sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => resolve({ blob: b || file, name: file.name.replace(/\.[^.]+$/, '') + '.jpg' }), 'image/jpeg', 0.88);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve({ blob: file, name: file.name }); };
+    img.src = url;
+  });
+}
+async function uploadPhotos(files){
+  const album = $('#ph-album').value || '';
+  let n = 0;
+  for (const f of files) {
+    toast(`Uploading ${++n} of ${files.length}…`);
+    const { blob, name } = await shrink(f);
+    const res = await fetch('/api/photos/upload?album=' + encodeURIComponent(album) + '&name=' + encodeURIComponent(name),
+      { method: 'PUT', body: blob, headers: { 'x-pin': localStorage.getItem('wr-pin') || '' } });
+    if (!res.ok) toast('Failed: ' + f.name);
+  }
+  $('#ph-file').value = '';
+  toast(`Uploaded ${n} photo${n === 1 ? '' : 's'}`);
+  loadPhotos();
+}
+
+// ---------------- Wall map + screensaver ----------------
+let wallDraft = null;
+function renderWall(){
+  const w = S.wall;
+  wallDraft = wallDraft && wallDraft._dirty ? wallDraft : JSON.parse(JSON.stringify(w));
+  $('#w-cols').value = wallDraft.cols; $('#w-rows').value = wallDraft.rows; $('#w-orient').value = wallDraft.orientation;
+  const gaps = [...$('#w-gap').options].map(o => +o.value);
+  $('#w-gap').value = String(gaps.reduce((a, b) => Math.abs(b - wallDraft.gap) < Math.abs(a - wallDraft.gap) ? b : a));
+  drawWallGrid();
+  const ss = S.screensaver;
+  $('#s-mode').value = ss.mode; $('#s-color').value = ss.color; $('#s-text').value = ss.text; $('#s-speed').value = ss.speed;
+  $('#s-album').innerHTML = Object.keys(PH.albums || { '': [] }).map(a => `<option value="${esc(a)}">${a ? esc(a) : 'Main folder'}</option>`).join('');
+  $('#s-album').value = ss.album || ''; $('#s-pint').value = String(ss.photoInterval || 12);
+  $('#s-auto').checked = ss.auto.enabled; $('#s-every').value = ss.auto.every; $('#s-dur').value = ss.auto.duration;
+  $('#s-toggle').textContent = ss.active ? 'Stop screensaver' : 'Start now';
+  $('#s-toggle').className = ss.active ? 'primary' : 'go';
+}
+function drawWallGrid(){
+  const w = wallDraft, land = w.orientation !== 'portrait';
+  const g = $('#wall-grid');
+  g.style.gridTemplateColumns = `repeat(${w.cols}, 1fr)`;
+  g.style.gap = Math.round(6 + w.gap * 30) + 'px';
+  const at = {}; for (const [id, [c, r]] of Object.entries(w.cells)) at[c + ',' + r] = id;
+  let html = '';
+  for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) {
+    const cur = at[c + ',' + r] || '';
+    html += `<div class="wallcell" style="aspect-ratio:${land ? '4/3' : '3/4'}"><select data-c="${c}" data-r="${r}" onchange="cellPick(this)">
+      <option value="">— empty —</option>${S.displays.map(d => `<option value="${esc(d.id)}" ${d.id===cur?'selected':''}>${esc(d.id)} · ${esc(d.name)}</option>`).join('')}</select></div>`;
+  }
+  g.innerHTML = html;
+}
+function cellPick(sel){
+  const id = sel.value, c = +sel.dataset.c, r = +sel.dataset.r;
+  for (const [k, [cc, rr]] of Object.entries(wallDraft.cells)) if ((cc === c && rr === r) || k === id) delete wallDraft.cells[k];
+  if (id) wallDraft.cells[id] = [c, r];
+  wallDraft._dirty = true;
+  drawWallGrid();
+}
+['#w-cols', '#w-rows', '#w-orient', '#w-gap'].forEach(s => $(s).addEventListener('change', () => {
+  wallDraft.cols = Math.max(1, +$('#w-cols').value); wallDraft.rows = Math.max(1, +$('#w-rows').value);
+  wallDraft.orientation = $('#w-orient').value; wallDraft.gap = +$('#w-gap').value; wallDraft._dirty = true;
+  for (const [k, [c, r]] of Object.entries(wallDraft.cells)) if (c >= wallDraft.cols || r >= wallDraft.rows) delete wallDraft.cells[k];
+  drawWallGrid();
+}));
+async function saveWall(){
+  const { cols, rows, orientation, gap, cells } = wallDraft;
+  wallDraft = null;
+  await act('PUT', 'wall', { cols, rows, orientation, gap, cells }, 'Wall saved');
+}
+function saverBody(){
+  return { mode: $('#s-mode').value, color: $('#s-color').value, text: $('#s-text').value, speed: +$('#s-speed').value,
+    album: $('#s-album').value, photoInterval: +$('#s-pint').value,
+    auto: { enabled: $('#s-auto').checked, every: +$('#s-every').value, duration: +$('#s-dur').value } };
+}
+const saveSaver = () => act('PUT', 'screensaver', saverBody(), 'Screensaver saved');
+const toggleSaver = () => act('PUT', 'screensaver', { ...saverBody(), active: !S.screensaver.active }, S.screensaver.active ? 'Stopped' : 'Screensaver running');
+const startSaverFor = sec => act('PUT', 'screensaver', { ...saverBody(), active: true, seconds: sec }, 'Running for ' + sec + 's');
+function previewWall(){
+  const w = wallDraft || S.wall, land = w.orientation !== 'portrait';
+  const mode = $('#s-mode').value;
+  const cw = Math.min(260, Math.floor((window.innerWidth * 0.9 - 40) / w.cols));
+  const ch = Math.round(cw * (land ? 0.75 : 4 / 3));
+  const gapPx = Math.round(cw * w.gap);
+  const d = $('#dlg');
+  let frames = '';
+  for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++)
+    frames += `<iframe src="/preview?layout=-&saver=${mode}&col=${c}&row=${r}" style="width:${cw}px;height:${ch}px"></iframe>`;
+  d.innerHTML = `<h2>Wall preview — ${esc($('#s-mode').selectedOptions[0].text)}</h2>
+    <div class="wallpreview" style="grid-template-columns:repeat(${w.cols}, ${cw}px);gap:${gapPx}px;justify-content:center">${frames}</div>
+    <p class="muted">Simulated with your wall map. Save the screensaver first to preview new text or colours.</p>
+    <div class="row"><button onclick="$('#dlg').close()">Close</button></div>`;
+  d.showModal();
+}
+
+// ---------------- Scenes ----------------
+function renderScenes(){
+  $('#scene-list').innerHTML = S.scenes.map(sc => `<div class="item">
+      <div class="grow"><strong>${esc(sc.name)}</strong><div class="muted">${Object.entries(sc.assign).map(([d,l]) => esc(d) + ': ' + esc(layoutName(l))).join(' &nbsp;·&nbsp; ')}</div></div>
+      <button class="go" onclick="act('POST','scenes/${esc(sc.id)}/apply',null,'Scene applied')">Apply</button>
+      <button class="small danger" onclick="if(confirm('Delete scene?'))act('DELETE','scenes/${esc(sc.id)}')">✕</button>
+    </div>`).join('') || '<p class="muted">No scenes saved yet.</p>';
+}
+function saveScene(){
+  const name = $('#scene-name').value.trim();
+  if (!name) return toast('Give the scene a name');
+  act('POST', 'scenes', { name }, 'Scene saved'); $('#scene-name').value = '';
+}
+
+// ---------------- Settings ----------------
+function renderSettings(){
+  const s = S.settings;
+  $('#sch-enabled').checked = s.schedule.enabled; $('#sch-sleep').value = s.schedule.sleepAt; $('#sch-wake').value = s.schedule.wakeAt;
+  $('#set-tz').value = s.timezone;
+}
+function saveSettings(){
+  act('PUT', 'settings', { timezone: $('#set-tz').value, schedule: { enabled: $('#sch-enabled').checked, sleepAt: $('#sch-sleep').value, wakeAt: $('#sch-wake').value } }, 'Settings saved');
+}
+
+// ---------------- Updates ----------------
+let UPD = null;
+async function checkUpdate(silent){
+  UPD = await api('GET', 'update' + (silent ? '' : '?check=1'));
+  const cur = UPD.current && UPD.current.sha ? `<code>${UPD.current.sha.slice(0,7)}</code> — ${esc(UPD.current.message || '')} (${new Date(UPD.current.date).toLocaleDateString()})` : 'not recorded yet (installed from a zip)';
+  let html = UPD.repo ? `Updates come from <code>github.com/${esc(UPD.repo)}</code> (${esc(UPD.branch)})${UPD.autoUpdate ? ', checked every night at 4:10am' : ''}.<br>Installed: ${cur}` :
+    'Updates are set up by the Windows installer.';
+  if (!UPD.supported) html += '<br>Update now works on the Windows install. Elsewhere, pull the repo and restart the server.';
+  if (UPD.error) html += `<br><b style="color:#ff8a82">${esc(UPD.error)}</b>`;
+  const newer = UPD.latest && (!UPD.current || UPD.latest.sha !== UPD.current.sha);
+  if (UPD.latest) html += `<br>Latest on GitHub: <code>${UPD.latest.sha.slice(0,7)}</code> — ${esc((UPD.latest.message || '').split('\n')[0])} ` +
+    (newer ? '<b style="color:#3dff8a">· update available</b>' : '· you are up to date');
+  $('#upd-info').innerHTML = html;
+  $('#upd-go').disabled = !(UPD.supported && UPD.latest);
+}
+async function runUpdate(){
+  if (!confirm('Download the latest version from GitHub and restart the server? The iPads reload by themselves.')) return;
+  const before = S.version;
+  await api('POST', 'update/run'); toast('Updating… this takes about 20 seconds');
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try { const p = await fetch('/ping').then(r => r.json()); if (p.version !== before) { toast('Updated — reloading'); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
+  }
+  toast('No new version came up — check data\\update.log on the server');
+}
+
+// ---------------- Live bits ----------------
+function renderStatus(){
+  S.displays.forEach(d => {
+    const card = document.querySelector(`[data-display="${CSS.escape(d.id)}"]`); if (!card) return;
+    const online = !!S.online[d.id];
+    card.querySelector('[data-dot]').className = 'dot ' + (online ? (d.sleep ? 'sleep' : 'on') : '');
+    card.classList.toggle('off', !online);
+    const inWall = S.wall.cells[d.id];
+    card.querySelector('[data-seen]').textContent = (online ? (d.sleep ? 'Online · asleep' : 'Online') : 'Offline · last seen ' + ago(d.lastSeen)) +
+      (d.info && d.info.ua ? ' · ' + deviceName(d.info.ua) : '') + (d.info && d.info.ip ? ' · ' + d.info.ip.replace('::ffff:','') : '') +
+      (inWall ? ` · wall ${inWall[0]+1},${inWall[1]+1}` : '');
+    const sh = card.querySelector('[data-showing]'); if (sh) sh.textContent = 'now: ' + layoutName(S.showing[d.id]);
+  });
+  S.timers.forEach(t => {
+    const card = document.querySelector(`[data-timer="${CSS.escape(t.id)}"]`); if (!card) return;
+    card.querySelector('[data-toggle]').textContent = t.running ? 'Pause' : 'Start';
+  });
+  renderAlertBar();
+  $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
+  $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
+}
+function renderAll(){ renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+
+setInterval(() => {
+  const now = Date.now() + offset;
+  const tz = S ? S.settings.timezone : undefined;
+  try { $('#hdr-clock').textContent = new Date(now).toLocaleTimeString('en-GB', { timeZone: tz, hour12:false }); } catch(e){}
+  if (!S) return;
+  S.timers.forEach(t => {
+    const el = document.querySelector(`[data-timer="${CSS.escape(t.id)}"] [data-readout]`); if (!el) return;
+    const elapsed = t.accumulated + (t.running ? now - t.startedAt : 0);
+    if (t.mode === 'stopwatch') { el.textContent = fmt(Math.floor(elapsed/1000)); el.classList.remove('urgent'); }
+    else { const r = Math.ceil((t.duration*1000 - elapsed)/1000); el.textContent = fmt(r); el.classList.toggle('urgent', t.running && r <= t.urgentAt); }
+  });
+}, 200);
+
+$('#url-hint').textContent = location.origin + '/d/1';
+load(true);
+loadPhotos().then(() => renderWall()).catch(() => {});
+checkUpdate(true).catch(() => {});
+setInterval(() => { if (!$('#dlg').open && !document.activeElement.matches('input,select,textarea')) load(); }, 3000);
+</script>
+</body>
+</html>
