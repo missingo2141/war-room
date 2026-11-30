@@ -94,6 +94,17 @@
   .thumb{ position:relative; aspect-ratio:4/3; background:#000 center/cover no-repeat; border-radius:6px; border:1px solid var(--line); }
   .thumb button{ position:absolute; top:4px; right:4px; padding:1px 6px; font-size:11px; background:rgba(0,0,0,0.7); }
   .thumb span{ position:absolute; left:0; right:0; bottom:0; font-size:10px; padding:2px 5px; background:rgba(0,0,0,0.6); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dispwrap{ display:grid; grid-template-columns: minmax(260px, 400px) minmax(0, 1fr); gap:16px; align-items:start; }
+  .dispwrap #live{ position:sticky; top:70px; }
+  .dispwrap #live:empty, .dispwrap #live[style*="none"]{ display:none; }
+  @media (max-width:900px){ .dispwrap{ grid-template-columns:1fr; } .dispwrap #live{ position:static; max-width:420px; } }
+  .lvgrid{ display:grid; gap:8px; }
+  .lv{ position:relative; overflow:hidden; background:#000; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .lv.empty{ background:transparent; border-style:dashed; cursor:default; }
+  .lv iframe{ position:absolute; top:0; left:0; border:0; transform-origin:0 0; pointer-events:none; }
+  .lv span{ position:absolute; top:6px; left:8px; font:400 18px "digital", monospace; color:var(--green); text-shadow:0 0 6px #000; }
+  .lv:hover{ border-color:rgba(255,255,255,0.35); }
+  input[type=range]{ padding:0; accent-color: var(--green); }
   .chips label{ display:inline-flex; gap:5px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; }
 </style>
 </head>
@@ -102,8 +113,9 @@
   <h1>WAR ROOM</h1>
   <nav>
     <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
-    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
   </nav>
+  <button class="small" onclick="playOn()">▶ Play on…</button>
   <button class="small" onclick="sendAlert()">⚠ Send alert</button>
   <div class="clock" id="hdr-clock">--:--:--</div>
 </header>
@@ -112,11 +124,17 @@
 <main>
   <section id="displays">
     <h2>Displays <span class="spacer"></span>
+      <label class="row muted" style="font-size:12px;letter-spacing:0;text-transform:none"><input type="checkbox" id="live-toggle" onchange="toggleLive(this.checked)"> live previews</label>
+      <button class="small" onclick="muteAll(true)">Mute all</button>
+      <button class="small" onclick="muteAll(false)">Unmute all</button>
       <button class="small" onclick="sleepAll(true)">Sleep all</button>
       <button class="small" onclick="sleepAll(false)">Wake all</button>
       <button class="small" onclick="addDisplay()">+ Add display</button>
     </h2>
-    <div class="grid" id="display-list"></div>
+    <div class="dispwrap">
+      <div id="live"></div>
+      <div class="grid" id="display-list"></div>
+    </div>
     <p class="muted">iPads register themselves the first time they open <code id="url-hint">/d/1</code>. Use a different number for each iPad.</p>
   </section>
 
@@ -153,6 +171,19 @@
     <div class="card">
       <div class="muted" id="ph-info">Loading…</div>
       <div class="thumbs" id="ph-thumbs"></div>
+    </div>
+  </section>
+
+  <section id="videos">
+    <h2>Videos</h2>
+    <div class="card">
+      <div class="row">
+        <label class="f grow">Videos folder on the server<input id="v-dir" placeholder=""></label>
+        <button onclick="saveVideoDir()">Save folder</button><button onclick="loadVideos()">Rescan</button>
+      </div>
+      <div class="muted" id="v-info" style="margin-top:8px">Loading…</div>
+      <div class="row" style="margin-top:10px"><input id="v-q" class="grow" placeholder="Search videos" oninput="renderVideos()"></div>
+      <div id="v-list" style="margin-top:6px;max-height:420px;overflow:auto"></div>
     </div>
   </section>
 
@@ -224,6 +255,7 @@
         <label class="f grow">Home timezone<span class="row" style="flex-wrap:nowrap"><input id="set-tz" list="tz-list" placeholder="Australia/Sydney" class="grow">
           <button class="small" onclick="pickZone(r => { $('#set-tz').value = r.tz; })">🔍 Search</button></span></label>
       </div>
+      <div class="row"><label class="row muted"><input type="checkbox" id="set-refresh"> Refresh every iPad at 4am daily (frees memory on old iPads, but each one then needs a tap before sounds work again)</label></div>
       <div class="row"><button class="primary" onclick="saveSettings()">Save</button>
         <span class="muted">Displays marked "ignore schedule" are left alone. The home timezone is used for alarms, schedules and panels with no timezone set.</span></div>
     </div>
@@ -309,12 +341,24 @@ function renderDisplays(){
       </div>
       <div class="row muted" data-seen></div>
       <div class="row">
-        ${sh.enabled
+        ${d.cast
+          ? `<span class="pill" style="background:rgba(61,255,138,0.1);color:#b6ffd4;border-color:rgba(61,255,138,0.4)">▶ Now playing: ${esc(castLabel(d.cast))}</span><span class="grow"></span>
+             <button class="small primary" onclick="act('DELETE','displays/${esc(d.id)}/cast',null,'Stopped')">■ Stop</button>`
+          : sh.enabled
           ? `<span class="pill">Shuffling ${sh.layouts.length} layouts · ${sh.interval}s</span><span class="muted grow" data-showing></span>`
           : `<select class="grow" onchange="act('POST','displays/${esc(d.id)}',{layoutId:this.value},'Sent to display ${esc(d.id)}')">${opts(d.layoutId)}</select>`}
       </div>
       <div class="row">
+        <button class="small" title="${d.muted ? 'Unmute' : 'Mute'}" onclick="act('POST','displays/${esc(d.id)}',{muted:${!d.muted}})">${d.muted ? '🔇 Unmute' : '🔊 Mute'}</button>
+        <input type="range" min="0" max="100" step="5" value="${d.volume == null ? 80 : d.volume}" class="grow" title="Volume" ${d.muted ? 'disabled' : ''}
+          oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="setVolume('${esc(d.id)}', this.value)">
+        <span class="muted" style="min-width:34px">${d.volume == null ? 80 : d.volume}%</span>
+        <button class="small" onclick="testSound('${esc(d.id)}')">Test sound</button>
+      </div>
+      <div class="row" data-sound></div>
+      <div class="row">
         <button class="small ${d.sleep?'go':''}" onclick="act('POST','displays/${esc(d.id)}',{sleep:${!d.sleep}})">${d.sleep?'Wake':'Sleep'}</button>
+        <button class="small" onclick="playOn(['${esc(d.id)}'])">▶ Play…</button>
         <button class="small" onclick="customise('${esc(d.id)}')">Customise…</button>
         <button class="small" onclick="editShuffle('${esc(d.id)}')">Shuffle…</button>
         ${sh.enabled ? `<button class="small" onclick="act('POST','displays/${esc(d.id)}/next')">Next ›</button>` : ''}
@@ -568,7 +612,7 @@ function renameTask(lid, iid){
 
 // ---------------- Layouts ----------------
 const TYPE_LABEL = { clock:'Digital clock', analog:'Analog clock', timer:'Game timer', countdown:'Countdown to date', age:'Age / time since',
-  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
+  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', media:'Video / YouTube / Twitch', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
 function panelSummary(p){
   switch (p.type) {
     case 'clock': return `🕐 ${p.label} (${p.tz})`;
@@ -581,6 +625,7 @@ function panelSummary(p){
     case 'tasks': { const l = S.lists.find(x => x.id === p.listId); return `☑ ${l ? l.name : '(missing list)'}`; }
     case 'date': return '📅 Today';
     case 'photos': return '🖼 Photos' + (p.album ? ' · ' + p.album : '');
+    case 'media': return '▶ ' + castLabel(p);
     case 'progress': return '▰ ' + p.bars.join('/');
     case 'weather': return `☁ ${p.label}`;
     default: return `✉ "${p.text}"`;
@@ -662,7 +707,8 @@ function defaultPanel(type){
     weather: { type, label:'Sydney', lat:-33.87, lon:151.21, units:'C', color:'auto', showHiLo:true, showCondition:true, showDetails:true, showForecast:true, days:3 },
     spawn: { type, label:'Spawn', marks:[0,15,30,45], urgentAt:30, color:'orange', sound:'none', flash:false, tz:'' },
     message: { type, text:'STAND BY', color:'amber', blink:false },
-    photos: { type, album:'', interval:20, order:'random', fit:'cover', caption:false, color:'white' }
+    photos: { type, album:'', interval:20, order:'random', fit:'cover', caption:false, color:'white' },
+    media: { type, source:'file', file:(VID.files.find(f => f.ok) || {}).path || '', folder:'', youtube:'', channel:'', url:'', loop:true, shuffle:true, muted:false, fit:'cover', showTitle:false }
   }[type];
 }
 function addPanel(type){ syncDraft(); draft.panels.push(defaultPanel(type)); focus = draft.panels.length - 1; renderPanels(); }
@@ -700,6 +746,7 @@ function panelShort(p){
     case 'spawn': return [p.label, 'spawn'];
     case 'message': return [p.text, 'message'];
     case 'photos': return [p.album || 'Photos', 'slideshow'];
+    case 'media': return [castLabel(p), 'video'];
     default: return [TYPE_LABEL[p.type] || p.type, ''];
   }
 }
@@ -749,6 +796,7 @@ function renderPanels(){
         <div class="muted">From open-meteo.com. Needs the server to have internet; refreshes every 15 min.</div>`; break;
       case 'spawn': f = `<div class="row">${F.text(i,'label','Label',p.label)}<label class="f">Minute marks<input data-k="marks" data-i="${i}" value="${esc(p.marks.join(', '))}" size="12"></label>${F.color(i,p.color)}</div>
         <div class="row">${F.num(i,'urgentAt','Flash in last (sec)',p.urgentAt)}${F.sound(i,'sound','Sound',p.sound)}${F.check(i,'flash','full-screen flash',p.flash)}</div>`; break;
+      case 'media': f = mediaFields(p, 'layout', i); break;
       case 'photos': f = `<div class="row">${F.select(i,'album','Album',p.album,[['','All photos (main folder)']].concat(Object.keys(PH.albums||{}).filter(a=>a).map(a=>[a,a])))}
         ${F.select(i,'interval','Change every',String(p.interval),[['5','5 sec'],['10','10 sec'],['20','20 sec'],['30','30 sec'],['60','1 min'],['300','5 min'],['900','15 min']])}</div>
         <div class="row">${F.select(i,'order','Order',p.order,[['random','Random'],['name','By file name']])}${F.select(i,'fit','Fit',p.fit,[['cover','Fill the screen (crop)'],['contain','Whole photo (black bars)']])}
@@ -1012,9 +1060,10 @@ function renderSettings(){
   const s = S.settings;
   $('#sch-enabled').checked = s.schedule.enabled; $('#sch-sleep').value = s.schedule.sleepAt; $('#sch-wake').value = s.schedule.wakeAt;
   $('#set-tz').value = s.timezone;
+  $('#set-refresh').checked = !!s.dailyRefresh;
 }
 function saveSettings(){
-  act('PUT', 'settings', { timezone: $('#set-tz').value, schedule: { enabled: $('#sch-enabled').checked, sleepAt: $('#sch-sleep').value, wakeAt: $('#sch-wake').value } }, 'Settings saved');
+  act('PUT', 'settings', { dailyRefresh: $('#set-refresh').checked, timezone: $('#set-tz').value, schedule: { enabled: $('#sch-enabled').checked, sleepAt: $('#sch-sleep').value, wakeAt: $('#sch-wake').value } }, 'Settings saved');
 }
 
 // ---------------- Updates ----------------
@@ -1043,6 +1092,138 @@ async function runUpdate(){
   toast('No new version came up — check data\\update.log on the server');
 }
 
+// ---------------- Live wall (previews of every screen) ----------------
+// Each preview is the real display page in "mirror" mode, scaled down. It polls
+// the server instead of holding a connection, and never plays sound or video.
+let liveKey = '';
+function renderLive(){
+  const on = localStorage.getItem('wr-previews') !== 'off';
+  $('#live-toggle').checked = on;
+  const wall = S.wall, land = wall.orientation !== 'portrait';
+  const placed = {}; for (const [id, [c, r]] of Object.entries(wall.cells)) placed[c + ',' + r] = id;
+  const extra = S.displays.filter(d => !wall.cells[d.id]).map(d => d.id);
+  const key = JSON.stringify([on, wall, extra, S.displays.map(d => d.id)]);
+  if (key === liveKey) return;
+  liveKey = key;
+  const box = $('#live');
+  box.parentNode.style.gridTemplateColumns = on ? '' : '1fr';
+  if (!on) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  box.style.display = '';
+  const W = land ? 1024 : 768, H = land ? 768 : 1024;
+  const tile = id => id && S.displays.find(d => d.id === id)
+    ? `<div class="lv" style="aspect-ratio:${W}/${H}" onclick="document.querySelector('[data-display=&quot;${esc(id)}&quot;]').scrollIntoView({behavior:'smooth',block:'center'})">
+         <iframe data-w="${W}" src="/preview?mirror=${encodeURIComponent(id)}" style="width:${W}px;height:${H}px" tabindex="-1"></iframe><span>${esc(id)}</span></div>`
+    : `<div class="lv empty" style="aspect-ratio:${W}/${H}"></div>`;
+  let html = `<div class="lvgrid" style="grid-template-columns:repeat(${wall.cols}, 1fr)">`;
+  for (let r = 0; r < wall.rows; r++) for (let c = 0; c < wall.cols; c++) html += tile(placed[c + ',' + r]);
+  html += '</div>';
+  if (extra.length) html += `<div class="muted" style="margin:8px 0 4px">Not on the wall map</div><div class="lvgrid" style="grid-template-columns:repeat(${Math.max(wall.cols, 3)}, 1fr)">${extra.map(tile).join('')}</div>`;
+  box.innerHTML = html;
+  scaleLive();
+}
+function scaleLive(){ document.querySelectorAll('.lv iframe').forEach(f => { f.style.transform = `scale(${f.parentNode.clientWidth / +f.dataset.w})`; }); }
+window.addEventListener('resize', scaleLive);
+function toggleLive(on){ localStorage.setItem('wr-previews', on ? 'on' : 'off'); liveKey = ''; renderLive(); }
+
+// ---------------- Sound controls ----------------
+function soundBadge(d){
+  if (d.muted) return '<span class="pill" style="background:rgba(255,255,255,0.06);color:var(--muted);border-color:var(--line)">🔇 muted</span>';
+  const st = S.soundStatus[d.id];
+  if (!S.online[d.id]) return '';
+  if (st && st.sound === 'ready') return '<span class="pill" style="background:rgba(61,255,138,0.1);color:#b6ffd4;border-color:rgba(61,255,138,0.4)">🔊 sound ready</span>';
+  return '<span class="pill" title="iOS only allows sound after someone taps the screen once since the page loaded">🔇 tap this iPad once to allow sound</span>';
+}
+function setVolume(id, v){ clearTimeout(setVolume[id]); setVolume[id] = setTimeout(() => act('POST', 'displays/' + encodeURIComponent(id), { volume: +v }), 250); }
+async function testSound(id){
+  const r = await api('POST', 'displays/' + encodeURIComponent(id) + '/test-sound', { sound: 'chime' });
+  toast(r.sent ? 'Chime sent — the iPad shows TEST SOUND while it plays' : 'That display is offline');
+  setTimeout(() => load(true), 1500);
+}
+const muteAll = m => act('POST', 'mute-all', { muted: m }, m ? 'All displays muted' : 'All displays unmuted');
+
+// ---------------- Videos ----------------
+let VID = { files: [], folders: [''], dir: '' };
+async function loadVideos(){
+  VID = await api('GET', 'videos');
+  $('#v-dir').value = S && S.settings.videosDir ? S.settings.videosDir : '';
+  $('#v-dir').placeholder = VID.isDefault ? VID.dir : 'e.g. D:\\Movies';
+  renderVideos();
+}
+const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
+function renderVideos(){
+  const q = ($('#v-q').value || '').toLowerCase();
+  const list = VID.files.filter(f => f.path.toLowerCase().includes(q));
+  const bad = VID.files.filter(f => !f.ok).length;
+  $('#v-info').innerHTML = (VID.error ? `<b style="color:#ff8a82">${esc(VID.error)}</b><br>` : '') +
+    `Videos come from <code>${esc(VID.dir)}</code> on the server (subfolders included). ${VID.files.length} video${VID.files.length===1?'':'s'}.` +
+    ` The iPads play <b>MP4 / M4V / MOV in H.264</b>; older iPads cope best with 720p or 1080p.` +
+    (bad ? ` <b style="color:#ffd27a">${bad} file${bad>1?'s':''} (MKV, WebM, AVI) won't play on an iPad — convert them to MP4.</b>` : '');
+  $('#v-list').innerHTML = list.slice(0, 300).map(f => `<div class="task">
+      <span class="grow" title="${esc(f.path)}">${f.ok ? '🎬' : '⚠️'} ${esc(f.path)}</span><span class="muted">${fmtSize(f.size)}</span>
+      ${f.ok ? `<button class="small go" onclick='playOn(null, ${JSON.stringify({ source: 'file', file: f.path })})'>▶ Play on…</button>` : '<span class="muted">not playable</span>'}
+    </div>`).join('') + (list.length > 300 ? `<p class="muted">…and ${list.length - 300} more — search to narrow it down</p>` : '') +
+    (VID.files.length ? '' : '<p class="muted">No videos found yet.</p>');
+}
+async function saveVideoDir(){
+  await act('PUT', 'settings', { videosDir: $('#v-dir').value.trim() }, 'Videos folder saved');
+  setTimeout(loadVideos, 400);
+}
+
+// ---------------- Play on… (push media to displays) ----------------
+const SRC_LABEL = { file: 'Video file', folder: 'Video folder (playlist)', youtube: 'YouTube', twitch: 'Twitch channel', url: 'Stream URL (MP4 or HLS .m3u8)' };
+function mediaFields(p, prefix, i){
+  // shared by "Play on…" and the layout editor; prefix 'pl' (dialog) or data-k/data-i (layout)
+  const k = (key, extra='') => prefix === 'pl' ? `id="pl-${key}" ${extra}` : `data-k="${key}" data-i="${i}" ${extra}`;
+  const playable = VID.files.filter(f => f.ok);
+  return `<div class="row"><label class="f">Source<select ${k('source')} onchange="${prefix === 'pl' ? 'plSync()' : 'syncDraft();renderPanels()'}">
+      ${Object.entries(SRC_LABEL).map(([v, t]) => `<option value="${v}" ${v===p.source?'selected':''}>${t}</option>`).join('')}</select></label></div>
+    <div class="row">${
+      p.source === 'file' ? `<label class="f grow">Video<select ${k('file')}>${playable.map(f => `<option value="${esc(f.path)}" ${f.path===p.file?'selected':''}>${esc(f.path)}</option>`).join('') || '<option value="">(no videos found)</option>'}</select></label>` :
+      p.source === 'folder' ? `<label class="f grow">Folder<select ${k('folder')}>${VID.folders.map(f => `<option value="${esc(f)}" ${f===p.folder?'selected':''}>${f ? esc(f) : 'All videos'}</option>`).join('')}</select></label>` :
+      p.source === 'youtube' ? `<label class="f grow">YouTube link (video, live stream or playlist)<input ${k('youtube')} value="${esc(p.youtube || '')}" placeholder="https://www.youtube.com/watch?v=…"></label>` :
+      p.source === 'twitch' ? `<label class="f grow">Twitch channel<input ${k('channel')} value="${esc(p.channel || '')}" placeholder="e.g. twitchpresents"></label>` :
+      `<label class="f grow">Stream address<input ${k('url')} value="${esc(p.url || '')}" placeholder="http://…/stream.m3u8 or …/video.mp4"></label>`}</div>
+    <div class="row">
+      ${['file','url','youtube'].includes(p.source) ? `<label class="row muted"><input type="checkbox" ${k('loop', p.loop !== false ? 'checked' : '')}> loop</label>` : ''}
+      ${p.source === 'folder' ? `<label class="row muted"><input type="checkbox" ${k('shuffle', p.shuffle ? 'checked' : '')}> shuffle</label>` : ''}
+      <label class="row muted"><input type="checkbox" ${k('muted', p.muted ? 'checked' : '')}> no sound</label>
+      ${['file','folder','url'].includes(p.source) ? `<label class="row muted"><input type="checkbox" ${k('showTitle', p.showTitle ? 'checked' : '')}> show title</label>
+        <label class="f">Fit<select ${k('fit')}><option value="cover" ${p.fit!=='contain'?'selected':''}>Fill the screen</option><option value="contain" ${p.fit==='contain'?'selected':''}>Whole picture</option></select></label>` : ''}
+    </div>
+    ${p.source === 'twitch' ? `<div class="muted">Twitch only plays on <b>https://</b> pages, so iPads must use the hub's HTTPS address (install with <code>-Https</code>; see README). ${S.https ? 'HTTPS is on, port ' + S.https.port + '.' : '<b style="color:#ffd27a">HTTPS is not set up on this server yet.</b>'}</div>` : ''}
+    ${p.source === 'youtube' ? '<div class="muted">YouTube starts muted (iOS requires it); tap the iPad to turn the sound on. Some videos are blocked from playing outside YouTube.</div>' : ''}`;
+}
+let PL = null;
+function playOn(displayIds, preset){
+  PL = Object.assign({ source: 'file', file: (VID.files.find(f => f.ok) || {}).path || '', folder: '', youtube: '', channel: '', url: '', loop: true, shuffle: true, muted: false, fit: 'cover', showTitle: false }, preset || {});
+  PL.displays = displayIds || [];
+  drawPlayOn();
+  $('#dlg').showModal();
+}
+function plRead(){
+  ['source','file','folder','youtube','channel','url','fit'].forEach(k => { const el = $('#pl-' + k); if (el) PL[k] = el.value; });
+  ['loop','shuffle','muted','showTitle'].forEach(k => { const el = $('#pl-' + k); if (el) PL[k] = el.checked; });
+  const chips = document.querySelectorAll('#pl-disp input'); if (chips.length) PL.displays = [...chips].filter(c => c.checked).map(c => c.value);
+}
+function plSync(){ plRead(); drawPlayOn(); }
+function drawPlayOn(){
+  $('#dlg').innerHTML = `<h2>▶ Play on the wall <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    ${mediaFields(PL, 'pl')}
+    <h3>On which displays</h3>
+    <div class="chips" id="pl-disp">${S.displays.map(d => `<label><input type="checkbox" value="${esc(d.id)}" ${PL.displays.includes(d.id)?'checked':''}> ${esc(d.id)} · ${esc(d.name)}</label>`).join('')}</div>
+    <p class="muted">It plays until you press Stop on the display's card; then the display goes back to its layout.</p>
+    <div class="row"><button class="primary" onclick="sendPlayOn()">Play</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+}
+async function sendPlayOn(){
+  plRead();
+  if (!PL.displays.length) return toast('Tick at least one display');
+  const { displays, ...panel } = PL;
+  await act('POST', 'cast', { displays, panel }, 'Playing on ' + displays.length + ' display' + (displays.length > 1 ? 's' : ''));
+  $('#dlg').close();
+}
+const castLabel = c => c.source === 'youtube' ? (c.listId ? 'YouTube playlist' : 'YouTube') : c.source === 'twitch' ? 'Twitch · ' + c.channel
+  : c.source === 'folder' ? 'Videos · ' + (c.folder || 'all') : c.source === 'url' ? 'Stream' : (c.file || '').split('/').pop();
+
 // ---------------- Live bits ----------------
 function renderStatus(){
   S.displays.forEach(d => {
@@ -1055,6 +1236,7 @@ function renderStatus(){
       (d.info && d.info.ua ? ' · ' + deviceName(d.info.ua) : '') + (d.info && d.info.ip ? ' · ' + d.info.ip.replace('::ffff:','') : '') +
       (inWall ? ` · wall ${inWall[0]+1},${inWall[1]+1}` : '');
     const sh = card.querySelector('[data-showing]'); if (sh) sh.textContent = 'now: ' + layoutName(S.showing[d.id]);
+    card.querySelector('[data-sound]').innerHTML = soundBadge(d);
   });
   S.timers.forEach(t => {
     const card = document.querySelector(`[data-timer="${CSS.escape(t.id)}"]`); if (!card) return;
@@ -1064,7 +1246,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ renderLive(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;
@@ -1083,6 +1265,7 @@ $('#url-hint').textContent = location.origin + '/d/1';
 load(true);
 loadPhotos().then(() => renderWall()).catch(() => {});
 checkUpdate(true).catch(() => {});
+loadVideos().catch(() => {});
 setInterval(() => { if (!$('#dlg').open && !document.activeElement.matches('input,select,textarea')) load(); }, 3000);
 </script>
 </body>

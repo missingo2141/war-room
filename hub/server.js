@@ -352,6 +352,75 @@ function photoPath(rel) {
   return abs;
 }
 
+// ---------- Videos (media panel) ----------
+// The folder is chosen in the admin (Settings), else VIDEOS_DIR, else a "videos"
+// folder next to "data". Scanned 4 levels deep every minute.
+const VIDEO_EXT = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.avi': 'video/x-msvideo' };
+const IPAD_OK = { '.mp4': 1, '.m4v': 1, '.mov': 1, '.m3u8': 1 };
+const defaultVideosDir = path.resolve(process.env.VIDEOS_DIR || path.join(DATA_DIR, '..', 'videos'));
+const videosDir = () => path.resolve((state && state.settings.videosDir) || defaultVideosDir);
+let videoIndex = { dir: '', files: [], folders: [''], error: '' };
+function scanVideos() {
+  const root = videosDir(), files = [], folders = [''];
+  let error = '';
+  if (root === defaultVideosDir) { try { fs.mkdirSync(root, { recursive: true }); } catch (e) { /* ignore */ } }
+  const walk = (dir, rel, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (!rel) error = 'Cannot read ' + root + ' (' + e.code + ')'; return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || files.length >= 5000) continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory() && depth < 4) { folders.push(r); walk(path.join(dir, e.name), r, depth + 1); continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      if (!e.isFile() || !VIDEO_EXT[ext] || ext === '.ts') continue;
+      let size = 0; try { size = fs.statSync(path.join(dir, e.name)).size; } catch (x) { /* ignore */ }
+      files.push({ path: r, size, ok: !!IPAD_OK[ext] });
+    }
+  };
+  walk(root, '', 0);
+  files.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  const changed = JSON.stringify(files) !== JSON.stringify(videoIndex.files) || root !== videoIndex.dir;
+  videoIndex = { dir: root, files, folders, error };
+  if (changed && clients.size) broadcast();
+}
+function videoPath(rel) {
+  const root = videosDir();
+  const parts = String(rel || '').split('/').filter(Boolean);
+  if (!parts.length || parts.some(x => x === '..' || /[\\:]/.test(x))) return null;
+  const abs = path.resolve(root, ...parts);
+  if (!abs.startsWith(root + path.sep) || !VIDEO_EXT[path.extname(abs).toLowerCase()]) return null;
+  return abs;
+}
+// Byte-range streaming: iOS refuses to play video from a server without it
+function serveVideo(req, res, abs) {
+  fs.stat(abs, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end(); }
+    const type = VIDEO_EXT[path.extname(abs).toLowerCase()];
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (!m) {
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(abs).pipe(res);
+    }
+    let start = m[1] ? parseInt(m[1], 10) : st.size - parseInt(m[2], 10);
+    let end = m[1] && m[2] ? parseInt(m[2], 10) : st.size - 1;
+    if (isNaN(start) || start < 0 || start >= st.size || end < start) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); return res.end(); }
+    end = Math.min(end, st.size - 1);
+    res.writeHead(206, { 'Content-Type': type, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${st.size}`,
+      'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(abs, { start, end }).pipe(res);
+  });
+}
+// youtube.com/watch?v=ID, youtu.be/ID, /live/ID, /shorts/ID, /embed/ID, a bare ID, or a playlist link
+function parseYouTube(u) {
+  u = String(u || '').trim();
+  const list = (u.match(/[?&]list=([\w-]+)/) || [])[1] || '';
+  const id = (u.match(/(?:v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([\w-]{11})/) || [])[1] || (/^[\w-]{11}$/.test(u) ? u : '');
+  return { videoId: id, listId: id ? '' : list };
+}
+
 // ---------- What each iPad gets ----------
 function payloadFor(client) {
   let display, layout;
@@ -359,8 +428,10 @@ function payloadFor(client) {
     layout = byId(state.layouts, client.preview) || null;
     display = { id: client.previewCell ? client.previewCell.id : 'preview', name: 'Preview', sleep: false };
   } else {
-    display = ensureDisplay(client.id);
-    layout = byId(state.layouts, effectiveLayoutId(display)) || null;
+    display = client.mirror ? byId(state.displays, client.id) : ensureDisplay(client.id);
+    // "Play on…" from the admin temporarily replaces the layout
+    layout = display.cast ? { id: 'cast', name: 'Now playing', direction: 'column', panels: [display.cast] }
+      : byId(state.layouts, effectiveLayoutId(display)) || null;
   }
   const timers = {}, zones = {}, lists = {}, weather = {};
   let alarm = null;
@@ -376,6 +447,10 @@ function payloadFor(client) {
       if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
       if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
       if (p.type === 'alarm') alarm = alarmSummary(p.alarmId);
+      if (p.type === 'media' && p.source === 'folder') {
+        const pre = p.folder ? p.folder + '/' : '';
+        p.files = videoIndex.files.filter(f => f.ok && f.path.startsWith(pre)).slice(0, 2000).map(f => f.path);
+      }
       if (p.type === 'photos') {
         const list = photoIndex.albums[p.album || ''] || [];
         p.photos = list.slice(0, 3000).map(n => (p.album ? p.album + '/' : '') + n);
@@ -405,10 +480,11 @@ function payloadFor(client) {
     version: VERSION,
     serverNow: Date.now(),
     defaultTz: tz,
-    display: { id: display.id, name: display.name, sleep: !!display.sleep },
+    display: { id: display.id, name: display.name, sleep: !!display.sleep, muted: !!display.muted, volume: display.volume == null ? 80 : display.volume },
+    dailyRefresh: !!state.settings.dailyRefresh,
     layout, timers, lists, weather, alarm,
     tzOffsets: zones,
-    alerts: client.preview ? [] : alertsFor(display.id),
+    alerts: client.preview && !client.mirror ? [] : alertsFor(display.id),
     wall, saver
   };
 }
@@ -419,6 +495,8 @@ const clients = new Set();
 let clientSeq = 0;
 setTimeout(scanPhotos, 0);
 setInterval(scanPhotos, 30000);
+setTimeout(scanVideos, 0);
+setInterval(scanVideos, 60000);
 
 function send(client, event, data) {
   try { client.res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* cleaned up on close */ }
@@ -614,6 +692,15 @@ function cleanPanel(p) {
     case 'photos':
       return { type: 'photos', album: str(p.album, 80).replace(/[\\/]/g, ''), interval: Math.max(3, Math.min(3600, parseInt(p.interval, 10) || 20)),
         order: p.order === 'name' ? 'name' : 'random', fit: p.fit === 'contain' ? 'contain' : 'cover', caption: !!p.caption, color: color(p.color) };
+    case 'media': {
+      const source = ['file', 'folder', 'youtube', 'twitch', 'url'].includes(p.source) ? p.source : 'file';
+      const out = { type: 'media', source, file: str(p.file, 400), folder: str(p.folder, 400), url: '', channel: '', videoId: '', listId: '', youtube: '',
+        loop: p.loop !== false, shuffle: !!p.shuffle, muted: !!p.muted, fit: p.fit === 'contain' ? 'contain' : 'cover', showTitle: !!p.showTitle };
+      if (source === 'url') out.url = /^https?:\/\//i.test(p.url || '') ? str(p.url, 800) : '';
+      if (source === 'twitch') out.channel = str(String(p.channel || '').replace(/^.*twitch\.tv\//i, '').replace(/[^\w]/g, ''), 40);
+      if (source === 'youtube') { out.youtube = str(p.youtube, 300); Object.assign(out, parseYouTube(p.youtube)); }
+      return out;
+    }
     case 'message':
     default:
       return { type: 'message', text: str(p.text, 200), color: color(p.color), blink: !!p.blink };
@@ -649,10 +736,23 @@ function applyAlarmFields(a, b) {
 const timerElapsed = (t, now) => t.accumulated + (t.running ? now - t.startedAt : 0);
 
 // ---------- Public endpoints (no PIN): what an iPad tap can do ----------
+const soundStatus = {};
 async function publicApi(req, res, parts) {
   const [, , , kind, id, sub, iid, action] = parts; // /api/public/<kind>/...
+  if (req.method === 'GET' && kind === 'mirror' && id) {
+    // Admin thumbnails poll this instead of holding a live connection
+    if (!byId(state.displays, id)) return json(res, 404, {});
+    return json(res, 200, payloadFor({ id, mirror: true }));
+  }
   if (req.method !== 'POST') return json(res, 405, {});
   if (kind === 'alerts' && id) { dismissAlert(id); return json(res, 200, { ok: true }); }
+  if (kind === 'status' && id) {
+    // Each iPad reports whether iOS is letting it play sound (it needs one tap after loading)
+    const d = byId(state.displays, id);
+    const snd = new URL(req.url, 'http://x').searchParams.get('sound');
+    if (d && ['ready', 'locked'].includes(snd)) { soundStatus[id] = { sound: snd, at: Date.now() }; }
+    return json(res, 200, { ok: true });
+  }
   if (kind === 'lists' && sub === 'items' && action === 'toggle') {
     const l = byId(state.lists, id); const it = l && byId(l.items, iid);
     if (!it) return json(res, 404, {});
@@ -680,7 +780,9 @@ async function api(req, res, parts) {
     for (const d of state.displays) showing[d.id] = effectiveLayoutId(d);
     const nextAlarms = {};
     for (const a of state.alarms) nextAlarms[a.id] = a.snoozeUntil > now ? a.snoozeUntil : nextAlarmFire(a, now);
-    return json(res, 200, { ...state, online, showing, alerts, nextAlarms, serverNow: now, version: VERSION, pinRequired: !!ADMIN_PIN });
+    for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
+    return json(res, 200, { ...state, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, pinRequired: !!ADMIN_PIN,
+      https: httpsInfo });
   }
 
   // ---- Updates from GitHub (Windows install: update.ps1 next to server.js) ----
@@ -772,6 +874,8 @@ async function api(req, res, parts) {
       if (body.layoutId !== undefined) { disp.layoutId = body.layoutId; if (disp.shuffle) disp.shuffle.enabled = false; }
       if (body.sleep !== undefined) disp.sleep = !!body.sleep;
       if (body.scheduleExempt !== undefined) disp.scheduleExempt = !!body.scheduleExempt;
+      if (body.muted !== undefined) disp.muted = !!body.muted;
+      if (body.volume !== undefined) disp.volume = Math.max(0, Math.min(100, parseInt(body.volume, 10) || 0));
       if (body.shuffle) {
         const s = disp.shuffle;
         if (body.shuffle.enabled !== undefined) s.enabled = !!body.shuffle.enabled;
@@ -782,7 +886,7 @@ async function api(req, res, parts) {
       }
       return done();
     }
-    if (method === 'DELETE' && d) {
+    if (method === 'DELETE' && d && !action) {
       state.displays = state.displays.filter(x => x !== d);
       delete state.wall.cells[d.id];
       return done();
@@ -791,10 +895,30 @@ async function api(req, res, parts) {
       clientsFor(d.id).forEach(c => send(c, action, { name: d.name, id: d.id }));
       return json(res, 200, { ok: true, sent: clientsFor(d.id).length });
     }
+    if (method === 'POST' && d && action === 'test-sound') {
+      clientsFor(d.id).forEach(c => send(c, 'testsound', { sound: body.sound || 'chime' }));
+      return json(res, 200, { ok: true, sent: clientsFor(d.id).length });
+    }
+    if (method === 'DELETE' && d && action === 'cast') { delete d.cast; return done(); }
     if (method === 'POST' && d && action === 'next') {
       if (d.shuffle && d.shuffle.enabled) { d.shuffle.index++; d.shuffle.at = now; }
       return done();
     }
+  }
+  if (kind === 'mute-all' && method === 'POST') {
+    for (const d of state.displays) d.muted = !!body.muted;
+    return done();
+  }
+  // ---- "Play on…": push a video / YouTube / Twitch / stream to some displays ----
+  if (kind === 'cast' && method === 'POST') {
+    const panel = cleanPanel(Object.assign({}, body.panel, { type: 'media' }));
+    const ids = Array.isArray(body.displays) ? body.displays.map(String) : [];
+    for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
+    return done({ ok: true, sent: ids.length });
+  }
+  if (kind === 'videos' && method === 'GET') {
+    scanVideos();
+    return json(res, 200, { dir: videoIndex.dir, files: videoIndex.files, folders: videoIndex.folders, error: videoIndex.error, isDefault: videoIndex.dir === defaultVideosDir });
   }
   if (kind === 'sleep-all' && method === 'POST') {
     for (const d of state.displays) d.sleep = !!body.sleep;
@@ -982,6 +1106,16 @@ async function api(req, res, parts) {
 
   // ---- Settings ----
   if (kind === 'settings' && method === 'PUT') {
+    if (body.dailyRefresh !== undefined) state.settings.dailyRefresh = !!body.dailyRefresh;
+    if (body.videosDir !== undefined) {
+      const dir = String(body.videosDir || '').trim();
+      if (dir) {
+        let ok = false; try { ok = fs.statSync(dir).isDirectory(); } catch (e) { /* missing */ }
+        if (!ok) return json(res, 400, { error: 'The server cannot see that folder: ' + dir });
+      }
+      state.settings.videosDir = dir;
+      setTimeout(scanVideos, 0);
+    }
     if (body.timezone && validTz(body.timezone) && body.timezone !== 'EPOCH') state.settings.timezone = body.timezone;
     if (body.schedule) {
       const s = state.settings.schedule;
@@ -1000,7 +1134,7 @@ async function api(req, res, parts) {
 loadState();
 
 // ---------- Server ----------
-const server = http.createServer(async (req, res) => {
+async function handler(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const parts = p.split('/');
@@ -1011,7 +1145,21 @@ const server = http.createServer(async (req, res) => {
     if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
     if (/^\/d\/[A-Za-z0-9_-]{1,40}\/?$/.test(p) || p === '/preview') return serveFile(res, 'display.html');
     if (p === '/digital.ttf') return serveFile(res, 'digital.ttf', true);
+    if (p === '/warroom-ca.cer') {
+      // The certificate iPads install to trust the hub's HTTPS address (see README)
+      return fs.readFile(path.join(DATA_DIR, 'warroom-ca.cer'), (err, buf) => {
+        if (err) { res.writeHead(404); return res.end('HTTPS is not set up. Run install-windows.ps1 -Https on the server.'); }
+        res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="warroom-ca.cer"' });
+        res.end(buf);
+      });
+    }
     if (p === '/favicon.ico') return serveFile(res, 'icon.png', true);
+    if (p.startsWith('/video/')) {
+      let rel; try { rel = decodeURIComponent(p.slice(7)); } catch (e) { rel = ''; }
+      const abs = videoPath(rel);
+      if (!abs) { res.writeHead(404); return res.end(); }
+      return serveVideo(req, res, abs);
+    }
     if (p.startsWith('/photo/')) {
       let rel; try { rel = decodeURIComponent(p.slice(7)); } catch (e) { rel = ''; }
       const abs = photoPath(rel);
@@ -1067,15 +1215,31 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     if (!res.headersSent) json(res, 500, { error: String(e.message || e) });
   }
-});
+}
+const server = http.createServer(handler);
 server.keepAliveTimeout = 65000;
 server.requestTimeout = 0; // SSE connections stay open indefinitely
+
+// Optional HTTPS listener (needed only for Twitch, which refuses to play on http pages).
+// The Windows installer's -Https switch creates data\https.pfx and the CA file iPads trust.
+const HTTPS_PORT = parseInt(process.env.HTTPS_PORT || '8443', 10);
+const PFX = path.join(DATA_DIR, 'https.pfx');
+let httpsInfo = null;
+if (fs.existsSync(PFX)) {
+  try {
+    const secure = require('https').createServer({ pfx: fs.readFileSync(PFX), passphrase: process.env.HTTPS_PASSPHRASE || 'warroom' }, handler);
+    secure.keepAliveTimeout = 65000; secure.requestTimeout = 0;
+    secure.listen(HTTPS_PORT, HOST, () => console.log(`  https:    https://<this-machine>:${HTTPS_PORT}/d/1 (for Twitch)`));
+    httpsInfo = { port: HTTPS_PORT };
+  } catch (e) { console.log('[https] could not start:', e.message); }
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`War Room Hub v${VERSION} on http://${HOST}:${PORT}`);
   console.log(`  admin:    http://<this-machine>:${PORT}/admin`);
   console.log(`  displays: http://<this-machine>:${PORT}/d/1 ... /d/6`);
   console.log(`  photos:   ${PHOTOS_DIR}`);
+  console.log(`  videos:   ${videosDir()}`);
   if (ADMIN_PIN) console.log('  admin PIN is set');
 });
 

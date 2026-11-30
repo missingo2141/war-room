@@ -21,6 +21,10 @@
   var DISPLAY_ID = m ? m[1] : null;
   function qparam(k) { var r = location.search.match(new RegExp('[?&]' + k + '=([^&]+)')); return r ? decodeURIComponent(r[1]) : null; }
   var PREVIEW = path === '/preview' ? (qparam('layout') || '-') : null;
+  // Admin's live thumbnail of a display: polls instead of holding a connection, never makes sound
+  var MIRROR = path === '/preview' && qparam('mirror') ? qparam('mirror') : null;
+  if (MIRROR) PREVIEW = null;
+  var SILENT = !!(MIRROR || PREVIEW); // admin previews never make a sound
 
   var COLORS = {
     red:    { lit: '#ff3b30', glow: 'rgba(255,59,48,0.55)',  ghost: 'rgba(255,59,48,0.07)',  bg: 'rgba(255,59,48,0.04)',  rgb: '255,59,48' },
@@ -115,44 +119,101 @@
   }
   function hms(sec) { sec = Math.max(0, Math.floor(sec)); return pad2(Math.floor(sec / 3600)) + ':' + pad2(Math.floor(sec % 3600 / 60)) + ':' + pad2(sec % 60); }
 
-  // ---------- Sounds (synthesised, no files) ----------
-  // iOS only allows sound after a tap; tap the screen once after a reload.
-  var audioCtx = null;
-  function getAudio() {
-    try {
-      if (!audioCtx) { var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; audioCtx = new AC(); }
-      if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
-    } catch (e) { return null; }
-    return audioCtx;
-  }
-  function audioReady() { return audioCtx && audioCtx.state === 'running'; }
-  function tone(ctx, f, start, dur, type, vol, f2) {
-    var o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = type || 'sine';
-    o.frequency.setValueAtTime(f, start);
-    if (f2) o.frequency.linearRampToValueAtTime(f2, start + dur);
-    g.gain.setValueAtTime(0.0001, start);
-    g.gain.exponentialRampToValueAtTime(vol || 0.3, start + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-    o.connect(g); g.connect(ctx.destination);
-    o.start(start); o.stop(start + dur + 0.05);
-  }
+  // ---------- Sounds ----------
+  // Each sound is synthesised into a small WAV in memory and played through an
+  // <audio> element, not Web Audio: iOS silences Web Audio whenever the iPad is
+  // in silent mode, but still plays audio/video elements. iOS also needs one tap
+  // on the screen after each page load before any sound may play; the tap
+  // "unlocks" this element, and we report the state to the admin.
+  var SR = 22050, soundUnlocked = false, soundState = 'locked', soundVolume = 80, soundMuted = false;
+  var sndEl = document.createElement('audio');
+  sndEl.setAttribute('preload', 'auto');
+  var URLAPI = window.URL || window.webkitURL;
+  function tone(list, f, start, dur, type, vol, f2) { list.push({ f: f, s: start, d: dur, type: type || 'sine', v: vol || 0.3, f2: f2 }); }
   var SOUNDS = {
-    chime: function (c, t) { each([523.25, 659.25, 783.99, 1046.5], function (f, i) { tone(c, f, t + i * 0.14, 0.5, 'sine', 0.35); }); },
-    beep: function (c, t) { for (var i = 0; i < 3; i++) tone(c, 880, t + i * 0.22, 0.13, 'square', 0.12); },
-    bell: function (c, t) {
-      each([0, 0.9], function (dt) { tone(c, 880, t + dt, 1.6, 'sine', 0.3); tone(c, 1760, t + dt, 0.9, 'sine', 0.12); tone(c, 2640, t + dt, 0.5, 'sine', 0.06); });
+    chime: function (c) { each([523.25, 659.25, 783.99, 1046.5], function (f, i) { tone(c, f, i * 0.14, 0.6, 'sine', 0.4); }); },
+    beep: function (c) { for (var i = 0; i < 3; i++) tone(c, 880, i * 0.22, 0.13, 'square', 0.2); },
+    bell: function (c) {
+      each([0, 0.9], function (dt) { tone(c, 880, dt, 1.6, 'sine', 0.35); tone(c, 1760, dt, 0.9, 'sine', 0.14); tone(c, 2640, dt, 0.5, 'sine', 0.07); });
     },
-    siren: function (c, t) { for (var i = 0; i < 2; i++) { tone(c, 600, t + i, 0.5, 'triangle', 0.25, 1300); tone(c, 1300, t + i + 0.5, 0.5, 'triangle', 0.25, 600); } },
-    klaxon: function (c, t) { for (var i = 0; i < 3; i++) { tone(c, 220, t + i * 0.55, 0.4, 'sawtooth', 0.14); tone(c, 277, t + i * 0.55, 0.4, 'square', 0.08); } },
-    pips: function (c, t) { for (var i = 0; i < 5; i++) tone(c, 1000, t + i, 0.1, 'sine', 0.3); tone(c, 1000, t + 5, 0.5, 'sine', 0.3); },
-    arcade: function (c, t) { each([523, 659, 784, 1047, 1319, 1568, 2093], function (f, i) { tone(c, f, t + i * 0.06, 0.09, 'square', 0.1); }); }
+    siren: function (c) { for (var i = 0; i < 2; i++) { tone(c, 600, i, 0.5, 'triangle', 0.4, 1300); tone(c, 1300, i + 0.5, 0.5, 'triangle', 0.4, 600); } },
+    klaxon: function (c) { for (var i = 0; i < 3; i++) { tone(c, 220, i * 0.55, 0.4, 'sawtooth', 0.25); tone(c, 277, i * 0.55, 0.4, 'square', 0.14); } },
+    pips: function (c) { for (var i = 0; i < 5; i++) tone(c, 1000, i, 0.1, 'sine', 0.4); tone(c, 1000, 5, 0.5, 'sine', 0.4); },
+    arcade: function (c) { each([523, 659, 784, 1047, 1319, 1568, 2093], function (f, i) { tone(c, f, i * 0.06, 0.09, 'square', 0.18); }); },
+    silence: function (c) { tone(c, 1, 0, 0.05, 'sine', 0.0001); }
   };
-  function playSound(name) {
-    if (!name || name === 'none' || !SOUNDS[name]) return;
-    var c = getAudio(); if (!c) return;
-    try { SOUNDS[name](c, c.currentTime + 0.02); } catch (e) { /* ignore */ }
+  var samplesCache = {}, urlCache = {};
+  function synth(name) {
+    if (samplesCache[name]) return samplesCache[name];
+    var notes = [], end = 0;
+    SOUNDS[name](notes);
+    each(notes, function (n) { end = Math.max(end, n.s + n.d); });
+    var out = new Float32Array(Math.ceil((end + 0.05) * SR));
+    each(notes, function (n) {
+      var s0 = Math.floor(n.s * SR), len = Math.floor(n.d * SR), phase = 0, decay = Math.log(0.0001 / n.v);
+      for (var i = 0; i < len && s0 + i < out.length; i++) {
+        var t = i / SR, f = n.f2 ? n.f + (n.f2 - n.f) * t / n.d : n.f;
+        phase += f / SR; var fr = phase - Math.floor(phase), w;
+        if (n.type === 'square') w = fr < 0.5 ? 1 : -1;
+        else if (n.type === 'sawtooth') w = 2 * fr - 1;
+        else if (n.type === 'triangle') w = 1 - 4 * Math.abs(fr - 0.5);
+        else w = Math.sin(2 * Math.PI * fr);
+        var env = t < 0.015 ? n.v * t / 0.015 : n.v * Math.exp(decay * (t - 0.015) / Math.max(0.001, n.d - 0.015));
+        out[s0 + i] += w * env;
+      }
+    });
+    // Normalise so every sound is loud: the volume setting then scales from full
+    var peak = 0;
+    for (var k = 0; k < out.length; k++) peak = Math.max(peak, Math.abs(out[k]));
+    if (peak > 0.001 && name !== 'silence') for (var m = 0; m < out.length; m++) out[m] *= 0.95 / peak;
+    samplesCache[name] = out;
+    return out;
   }
+  function wavUrl(name, vol) {
+    var key = name + '@' + vol;
+    if (urlCache[key]) return urlCache[key];
+    var smp = synth(name), gain = Math.pow(vol / 100, 1.5), n = smp.length;
+    var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    function str(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, SR, true);
+    v.setUint32(28, SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) { var x = Math.max(-1, Math.min(1, smp[i] * gain)); v.setInt16(44 + i * 2, x * 32767, true); }
+    var url;
+    try { url = URLAPI.createObjectURL(new Blob([buf], { type: 'audio/wav' })); }
+    catch (e) { // very old Safari: fall back to a data: URL
+      var bin = '', bytes = new Uint8Array(buf);
+      for (var j = 0; j < bytes.length; j++) bin += String.fromCharCode(bytes[j]);
+      url = 'data:audio/wav;base64,' + btoa(bin);
+    }
+    urlCache[key] = url;
+    return url;
+  }
+  function setSoundState(s) {
+    if (s === soundState && reportedSound) return;
+    soundState = s; reportedSound = true;
+    soundUnlocked = s === 'ready';
+    if (DISPLAY_ID && !MIRROR) xhr('POST', '/api/public/status/' + encodeURIComponent(DISPLAY_ID) + '?sound=' + s, function () {}, function () {});
+  }
+  var reportedSound = false;
+  function tryPlay(el, ok, fail) {
+    try {
+      var p = el.play();
+      if (p && p.then) p.then(ok, fail); else ok(); // old iOS: play() returns nothing
+    } catch (e) { fail(); }
+  }
+  // Called inside a tap: plays silence so iOS lets this element make sound later
+  function unlockSound() {
+    sndEl.src = wavUrl('silence', 100);
+    tryPlay(sndEl, function () { setSoundState('ready'); }, function () { setSoundState('locked'); });
+  }
+  function playSound(name) {
+    if (!name || name === 'none' || !SOUNDS[name] || soundMuted || SILENT) return;
+    sndEl.src = wavUrl(name, soundVolume);
+    tryPlay(sndEl, function () { setSoundState('ready'); }, function () { setSoundState('locked'); });
+  }
+  function audioReady() { return soundUnlocked; }
+  function getAudio() { unlockSound(); } // kept for older call sites (tap handlers)
 
   // ---------- Alerts (full-screen flash + sound) ----------
   // Server alerts: alarms, timers hitting zero, ones you send from the admin.
@@ -781,8 +842,120 @@
     return o.last;
   }
 
+  // --- Media: local videos, a folder playlist, YouTube, Twitch, or a stream URL ---
+  // One <video> element is reused for the whole page: iOS only lets an element
+  // play WITH sound after a tap has "unlocked" it, and that permission stays
+  // with the element, so we never throw it away. Videos start muted (iOS allows
+  // that without a tap) and are unmuted once the iPad has been tapped.
+  var vidEl = document.createElement('video'), vidOwner = null, vidUnlocked = false, ytFrames = [];
+  vidEl.setAttribute('playsinline', ''); vidEl.setAttribute('webkit-playsinline', ''); vidEl.setAttribute('preload', 'auto');
+  vidEl.muted = true;
+  vidEl.className = 'md-video';
+  function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
+  function niceName(p) { return String(p).replace(/^.*\//, '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '); }
+  function mediaWantsSound(o) { return o && !SILENT && !soundMuted && !o.cfg.muted; }
+  function applyMediaSound() {
+    if (vidOwner) {
+      var want = mediaWantsSound(vidOwner);
+      // Unmuting without an unlocked element makes iOS pause the video, so only
+      // unmute once a tap has unlocked it.
+      if (!want) vidEl.muted = true;
+      else if (vidUnlocked) vidEl.muted = false;
+      try { vidEl.volume = soundVolume / 100; } catch (e) { /* iOS: hardware volume only */ }
+    }
+    each(ytFrames, function (o) {
+      var want = mediaWantsSound(o);
+      ytCommand(o, want ? 'unMute' : 'mute');
+      ytCommand(o, 'setVolume', [soundVolume]);
+    });
+  }
+  function ytCommand(o, func, args) {
+    try { o.frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: args || [] }), '*'); } catch (e) { /* not ready */ }
+  }
+  function mediaMsg(o, text) { setTxt(o.msg, text); o.msg.style.display = text ? '' : 'none'; }
+  function startVideo(o) {
+    var item = o.list[o.idx];
+    if (!item) return mediaMsg(o, 'NOTHING TO PLAY');
+    var src = o.cfg.source === 'url' ? item : '/video/' + encPath(item);
+    mediaMsg(o, '');
+    if (o.cfg.showTitle) { setTxt(o.title, o.cfg.source === 'url' ? '' : niceName(item)); o.title.style.display = ''; }
+    if (vidEl.getAttribute('data-src') !== src) { vidEl.setAttribute('data-src', src); vidEl.src = src; }
+    vidEl.loop = o.list.length === 1 && o.cfg.loop !== false;
+    applyMediaSound();
+    tryPlay(vidEl, function () {}, function () { vidEl.muted = true; tryPlay(vidEl, function () {}, function () {}); });
+  }
+  function nextVideo(o) {
+    if (o.list.length < 2) return;
+    if (o.cfg.shuffle) { var n; do { n = Math.floor(Math.random() * o.list.length); } while (n === o.idx); o.idx = n; }
+    else o.idx = (o.idx + 1) % o.list.length;
+    startVideo(o);
+  }
+  vidEl.addEventListener('ended', function () { if (vidOwner) { if (vidOwner.list.length > 1) nextVideo(vidOwner); else if (vidOwner.cfg.loop !== false) startVideo(vidOwner); } }, false);
+  vidEl.addEventListener('error', function () {
+    var o = vidOwner; if (!o || !vidEl.getAttribute('data-src')) return;
+    mediaMsg(o, "CAN'T PLAY THIS ON THE IPAD - USE MP4 (H.264)");
+    setTimeout(function () { if (vidOwner === o) nextVideo(o); }, 6000);
+  }, false);
+  // Pause while the screen is hidden (asleep or screensaver) so it isn't heard behind it
+  function mediaVisibility() {
+    var hidden = hasClass(body, 'sleeping') || hasClass(body, 'saving');
+    if (vidOwner) { if (hidden) vidEl.pause(); else tryPlay(vidEl, function () {}, function () {}); }
+    each(ytFrames, function (o) { ytCommand(o, hidden ? 'pauseVideo' : 'playVideo'); });
+  }
+  TYPES.media = {
+    build: function (o) {
+      var p = o.cfg;
+      o.el.innerHTML = '<div class="md"><div class="md-slot"></div><div class="md-title"></div><div class="md-msg"></div></div>';
+      o.slot = o.el.querySelector('.md-slot'); o.title = o.el.querySelector('.md-title'); o.msg = o.el.querySelector('.md-msg');
+      o.title.style.display = 'none'; mediaMsg(o, '');
+      var label = p.source === 'youtube' ? 'YOUTUBE' : p.source === 'twitch' ? 'TWITCH · ' + (p.channel || '').toUpperCase()
+        : p.source === 'folder' ? 'VIDEOS · ' + (p.folder || 'ALL') : p.source === 'url' ? 'STREAM' : niceName(p.file || '');
+      if (MIRROR) { // admin thumbnail: show what's playing, don't play it
+        o.slot.innerHTML = p.source === 'youtube' && p.videoId ? '<img class="md-thumb" src="https://i.ytimg.com/vi/' + p.videoId + '/hqdefault.jpg">' : '';
+        mediaMsg(o, '▶ ' + label);
+        return;
+      }
+      if (p.source === 'youtube') {
+        if (!p.videoId && !p.listId) return mediaMsg(o, 'PASTE A YOUTUBE LINK IN THE ADMIN');
+        var q = 'autoplay=1&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1&enablejsapi=1&origin=' + encodeURIComponent(location.protocol + '//' + location.host);
+        var url = p.listId ? 'https://www.youtube.com/embed/videoseries?list=' + encodeURIComponent(p.listId) + '&loop=1&' + q
+          : 'https://www.youtube.com/embed/' + p.videoId + '?' + q + (p.loop !== false ? '&loop=1&playlist=' + p.videoId : '');
+        o.slot.innerHTML = '<iframe class="md-frame" allow="autoplay; encrypted-media" allowfullscreen src="' + url + '"></iframe>';
+        o.frame = o.slot.firstChild;
+        o.frame.onload = function () { setTimeout(applyMediaSound, 1500); };
+        ytFrames.push(o);
+        return;
+      }
+      if (p.source === 'twitch') {
+        if (!p.channel) return mediaMsg(o, 'ENTER A TWITCH CHANNEL IN THE ADMIN');
+        if (location.protocol !== 'https:') return mediaMsg(o, 'TWITCH ONLY PLAYS ON HTTPS - OPEN THIS IPAD ON THE https:// ADDRESS (SEE README)');
+        o.twMuted = !mediaWantsSound(o) || !soundUnlocked;
+        o.slot.innerHTML = '<iframe class="md-frame" allow="autoplay; fullscreen" allowfullscreen src="https://player.twitch.tv/?channel=' + encodeURIComponent(p.channel) +
+          '&parent=' + encodeURIComponent(location.hostname) + '&autoplay=true&muted=' + o.twMuted + '"></iframe>';
+        return;
+      }
+      // Local file, folder playlist, or stream URL -> the shared <video>
+      if (vidOwner && vidOwner !== o) return mediaMsg(o, 'ONE VIDEO PER SCREEN');
+      o.list = p.source === 'folder' ? (p.files || []).slice() : p.source === 'url' ? [p.url] : [p.file];
+      if (!o.list.length || !o.list[0]) return mediaMsg(o, p.source === 'folder' ? 'NO VIDEOS IN THIS FOLDER' : 'NO VIDEO CHOSEN');
+      o.idx = p.shuffle ? Math.floor(Math.random() * o.list.length) : 0;
+      vidEl.style.objectFit = p.fit === 'contain' ? 'contain' : 'cover';
+      o.slot.appendChild(vidEl);
+      vidOwner = o;
+      startVideo(o);
+    },
+    render: function () { return false; },
+    fit: function (o) {
+      var w = o.el.clientWidth;
+      o.msg.style.fontSize = Math.max(11, Math.min(w * 0.03, 28)) + 'px';
+      o.title.style.fontSize = Math.max(11, Math.min(w * 0.025, 24)) + 'px';
+    }
+  };
+
   // ---------- Build / tick / fit ----------
   function build() {
+    var hadVideo = vidOwner;
+    vidOwner = null; ytFrames = [];
     board.innerHTML = '';
     panels = [];
     var layout = cfg && cfg.layout;
@@ -806,6 +979,8 @@
       type.build(o);
       panels.push(o);
     });
+    if (hadVideo && !vidOwner) { vidEl.pause(); vidEl.removeAttribute('src'); vidEl.removeAttribute('data-src'); try { vidEl.load(); } catch (e) { /* ignore */ } }
+    mediaVisibility();
     tick(true);
     fitAll();
     setTimeout(fitAll, 300); setTimeout(fitAll, 1200); setTimeout(fitAll, 4000);
@@ -839,11 +1014,21 @@
     each(cfg.layout.panels, function (p) { if ((p.sound && p.sound !== 'none') || (p.chime && p.chime !== 'none') || p.type === 'alarm' || p.type === 'timer') w = true; });
     return w;
   }
-  function soundHint() { toggleClass(body, 'mute', wantsSound() && !audioReady() && !!(window.AudioContext || window.webkitAudioContext)); }
+  // Alarms and wall-wide alerts can ring on any iPad, so the hint shows whenever sound is still locked
+  function soundHint() { toggleClass(body, 'mute', !!cfg && !MIRROR && !soundMuted && !audioReady()); }
 
   // ---------- Taps ----------
   function onTap(e) {
-    getAudio();
+    if (MIRROR) return;
+    unlockSound();
+    // Unlock the shared video element too: unmute the current video, or play silence through it
+    if (vidOwner) {
+      if (mediaWantsSound(vidOwner)) { vidEl.muted = false; tryPlay(vidEl, function () { vidUnlocked = true; }, function () { vidEl.muted = true; }); }
+    } else if (!vidUnlocked) {
+      vidEl.src = wavUrl('silence', 100); vidEl.removeAttribute('data-src');
+      tryPlay(vidEl, function () { vidUnlocked = true; }, function () {});
+    }
+    each(ytFrames, function (o) { if (mediaWantsSound(o)) ytCommand(o, 'unMute'); });
     if (alertShown) { dismissCurrentAlert(); e.preventDefault && e.preventDefault(); return; }
     var el = e.target;
     while (el && el !== document.body) {
@@ -1321,7 +1506,9 @@
 
   function updateSaver() {
     var want = !!(cfg && cfg.saver && cfg.saver.active && cfg.wall);
+    var was = saverOn;
     if (want) startSaver(); else stopSaver();
+    if (was !== saverOn) mediaVisibility();
   }
 
   // ---------- Server connection ----------
@@ -1362,7 +1549,14 @@
       if (data.tzOffsets) for (var k in data.tzOffsets) serverTz[k] = data.tzOffsets[k];
       var rebuild = !cfg || JSON.stringify(cfg.layout) !== JSON.stringify(data.layout) || timerColorKey(cfg) !== timerColorKey(data);
       cfg = data;
-      toggleClass(body, 'sleeping', !!(data.display && data.display.sleep));
+      var disp = data.display || {};
+      soundMuted = !!disp.muted;
+      soundVolume = disp.volume != null ? disp.volume : 80;
+      applyMediaSound();
+      if (!reportedSound) setSoundState(soundState);
+      var wasSleeping = hasClass(body, 'sleeping');
+      toggleClass(body, 'sleeping', !!disp.sleep);
+      if (wasSleeping !== !!disp.sleep) mediaVisibility();
       addClass(body, 'ready');
       if (rebuild) build(); else tick();
       updateSaver();
@@ -1374,6 +1568,10 @@
       identify(data);
     } else if (evName === 'reload') {
       safeReload();
+    } else if (evName === 'testsound') {
+      // Admin's "Test sound": play a chime and show a speaker so you can see it arrived
+      playSound(data.sound || 'chime');
+      addClass(body, 'testing'); setTimeout(function () { removeClass(body, 'testing'); }, 2500);
     }
   }
   function timerColorKey(c) {
@@ -1386,21 +1584,29 @@
     clearTimeout(reconnectT);
     pending = false;
     if (es) { try { es.close(); } catch (e) { /* ignore */ } es = null; }
+    if (MIRROR) { pollMirror(); return; }
     if (!window.EventSource) { $('boot').innerHTML = 'BROWSER TOO OLD'; return; }
     var url;
     if (PREVIEW) {
       url = '/events?preview=' + encodeURIComponent(PREVIEW);
       if (qparam('saver')) url += '&saver=' + encodeURIComponent(qparam('saver')) + '&col=' + (qparam('col') || 0) + '&row=' + (qparam('row') || 0);
     } else url = '/events?id=' + encodeURIComponent(DISPLAY_ID) + '&screen=' + screen.width + 'x' + screen.height;
+    reportedSound = false; // tell the (possibly restarted) server our sound state again
     es = new EventSource(url);
     lastMsg = Date.now();
-    each(['config', 'ping', 'identify', 'reload'], function (name) {
+    each(['config', 'ping', 'identify', 'reload', 'testsound'], function (name) {
       es.addEventListener(name, function (e) { handle(name, e.data); }, false);
     });
     es.onerror = function () {
       addClass(body, 'offline');
       if (es && es.readyState === 2) scheduleReconnect(); // Safari sometimes gives up on its own
     };
+  }
+  // Admin thumbnails poll every 2s: browsers allow only ~6 open connections per
+  // server, so six live SSE previews would starve the admin page itself.
+  function pollMirror() {
+    xhr('GET', '/api/public/mirror/' + encodeURIComponent(MIRROR), function (txt) { handle('config', txt); setTimeout(pollMirror, 2000); },
+      function () { addClass(body, 'offline'); setTimeout(pollMirror, 5000); });
   }
   function scheduleReconnect() {
     if (pending) return;
@@ -1410,11 +1616,12 @@
   }
   // Watchdog: catches silent failures (common after Wi-Fi drops on iOS).
   setInterval(function () {
-    if (Date.now() - lastMsg > 40000) { addClass(body, 'offline'); scheduleReconnect(); }
+    if (!MIRROR && Date.now() - lastMsg > 40000) { addClass(body, 'offline'); scheduleReconnect(); }
   }, 5000);
   // Daily refresh around 4am (if the server is up) to keep old Safari tidy.
   setInterval(function () {
-    if (Date.now() - pageLoadedAt > 20 * 3600 * 1000 && new Date().getHours() === 4 && !saverOn) safeReload();
+    // Off by default: every reload needs a tap on the iPad before sounds work again
+    if (cfg && cfg.dailyRefresh && Date.now() - pageLoadedAt > 20 * 3600 * 1000 && new Date().getHours() === 4 && !saverOn) safeReload();
   }, 10 * 60 * 1000);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && Date.now() - lastMsg > 20000) connect();
@@ -1425,6 +1632,7 @@
   // Ticking: 10x a second; the DOM only changes when text changes.
   setInterval(function () { tick(); }, 100);
 
-  if (!DISPLAY_ID && !PREVIEW) $('boot').innerHTML = 'OPEN /d/1 ... /d/6';
+  if (MIRROR) addClass(body, 'mirror');
+  if (!DISPLAY_ID && !PREVIEW && !MIRROR) $('boot').innerHTML = 'OPEN /d/1 ... /d/6';
   else connect();
 })();

@@ -55,12 +55,13 @@ You don't need to do anything else on the iPad. Everything after this is done fr
 
 | Section | What it does |
 |---|---|
-| **Displays** | Rename each iPad, pick its layout, **Customise…** it (a clickable map of its screen: click one panel, e.g. the middle clock of a triple, and change just that one; save it for this iPad only or for every iPad using that layout), Sleep/Wake, Identify, Reload, and see if it's online. **Shuffle…** rotates an iPad through layouts you choose, every 15 s to 1 h, in order or at random. |
+| **Displays** | A **live wall** shows a small live copy of every screen, laid out like the real wall. Each card has **Mute**, a **volume** slider, **Test sound**, and shows whether that iPad's sound is ready or needs a tap. Rename each iPad, pick its layout, **Customise…** it (a clickable map of its screen: click one panel, e.g. the middle clock of a triple, and change just that one; save it for this iPad only or for every iPad using that layout), Sleep/Wake, Identify, Reload, and see if it's online. **Shuffle…** rotates an iPad through layouts you choose, every 15 s to 1 h, in order or at random. |
 | **Timers** | Shared game timers (countdown or stopwatch): start, pause, reset, ±1 min. When a countdown hits zero, it can flash full screen and play a sound on the iPads showing it, or on all of them. |
 | **Alarms** | Alarm times with days of the week, a sound, a colour, and which iPads ring. When one goes off, the iPads flash full screen and repeat the sound until someone taps an iPad, or you press Stop or Snooze. |
 | **Task lists** | Shared to-do lists. Add, reorder and tick items from the admin, or tap an item on the wall iPad to tick it. |
 | **Layouts** | Screens made of 1–9 panels (listed below), arranged automatically, stacked, side by side or in a 2-column grid, with a live preview. **Restore starter layouts** brings back the built-in ones. |
 | **Wall & screensaver** | Tell it where each iPad hangs (rows × columns, landscape or portrait, gap size). It starts as 2 across × 3 down, with iPads 1–6 numbered left to right, top to bottom. Screensavers then span the whole wall as one picture. Start one now, run it for a minute, or run it automatically every N minutes. |
+| **Videos** | Pick any folder on the server (default `C:\WarRoom\videos`); every MP4/M4V/MOV in it and its subfolders is listed. Press **▶ Play on…** to push a file, a whole folder (playlist, optionally shuffled), a **YouTube** link (video, live stream or playlist), a **Twitch** channel, or a stream URL (MP4 or HLS `.m3u8`) to any iPads. They play until you press **Stop** on the display's card. Or add a **Video / YouTube / Twitch** panel to a layout. |
 | **Photos** | Drop JPEG/PNG pictures into the `photos` folder on the server (`C:\WarRoom\photos` on Windows; subfolders become albums), or upload them here. Uploads are shrunk to 2048 px so old iPads don't run out of memory. HEIC files are skipped (export as JPEG). |
 | **Scenes** | Save which layout every iPad is showing and switch the whole wall in one tap. |
 | **⚠ Send alert** | Put a big flashing message with a sound on any or all iPads ("DINNER", "GAME STARTS"). |
@@ -80,9 +81,26 @@ Every timezone box has a 🔍: type a city, town or country ("Dallas", "Japan", 
 ### Screensavers
 Giant clock across all screens · scrolling ticker · bouncing logo · radar sweep · warp starfield · digital rain · colour waves · **photo wall** (a different photo on each screen, changing at staggered times) · **big picture** (one photo spread across the whole wall) · **retro FPS** (a Doom-style walk-through: one first-person view across all screens, with monsters, a gun and a status bar; all art is original) · or **cycle** through them all, 40 s each. Photo screensavers use the album and timing you pick on the Wall & screensaver card. Every iPad works out its own slice from its position on the wall map and the shared server time, so nothing has to be streamed between them. Only iPads placed on the wall map take part.
 
-### Sounds need one tap
+### Sound
 
-iOS only plays sound after someone has touched the screen since the page loaded. A faint **TAP FOR SOUND** appears in the corner of any iPad that has sounds set up but hasn't been tapped yet. After an automatic reload (code update or the 4 am refresh), tap each iPad once. Visual alerts always work without a tap.
+- **One tap after each page load.** iOS blocks all sound until someone touches the screen once since the page loaded. Each display card in the admin says **🔊 sound ready** or **🔇 tap this iPad once**. Use **Test sound** to check a display: it plays a chime and shows TEST SOUND on that iPad.
+- **Silent mode doesn't matter.** Sounds play through an audio element, which iOS still plays with the side switch or Control Centre set to silent.
+- **Volume.** The slider sets each display's alarm, timer and chime volume. Video volume on an iPad follows its hardware volume buttons, because iOS doesn't let web pages change it; **Mute** works for everything.
+- **Reloads.** A reload (after an update, or the optional 4am refresh in Settings, which is now off by default) locks sound again until the next tap.
+
+## Video notes
+
+- **Formats.** iPads play **MP4/M4V/MOV encoded as H.264** (720p or 1080p suits older iPads). MKV, WebM and AVI are listed but marked as not playable. Convert them first, e.g. with HandBrake.
+- **Folder access.** The server reads the folder as the Windows SYSTEM account, so use a folder on the server's own drives. Mapped network drives aren't visible to it.
+- **Sound starts muted.** Videos and YouTube start muted (iOS only allows that without a tap) and switch to sound once the iPad has been tapped, unless the panel is set to "no sound".
+- **YouTube.** Some videos are blocked by their owners from playing outside youtube.com.
+- **Twitch needs HTTPS.** Twitch only allows its player on `https://` pages with a trusted certificate. To use it:
+  1. Run `.\install-windows.ps1 -Https` on the server. It creates a certificate and opens port 8443.
+  2. On each iPad open `http://<server-ip>:8080/warroom-ca.cer` and install the profile (Settings → Profile Downloaded → Install).
+  3. Turn on trust for it: Settings → General → About → **Certificate Trust Settings** → *War Room Hub CA*.
+  4. Use `https://<server-ip>:8443/d/N` as that iPad's home-screen address.
+
+  This setup is untested on real iPads. If Twitch rejects an IP address as the page's domain, use the server's name instead (`https://SERVERNAME:8443/…`).
 
 ## Files
 
