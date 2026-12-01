@@ -68,6 +68,7 @@ if ($Uninstall) {
   Stop-Hub
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName "$TaskName-Update" -Confirm:$false -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName "$TaskName-UpdateNow" -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Get-SmbShare -Name 'WarRoomPhotos' -ErrorAction SilentlyContinue | Remove-SmbShare -Force
   Say "Done. Files left in $InstallDir (delete the folder to remove your layouts too)." Green
@@ -240,6 +241,11 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
   -Settings $settings -Description 'War Room Hub (wall iPad clocks)' -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 Say 'Startup task registered and started' Green
+
+# On-demand task the admin's "Update now" button starts
+$nAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\update.ps1`" -Force"
+Register-ScheduledTask -TaskName "$TaskName-UpdateNow" -Action $nAction -Principal $principal `
+  -Description 'War Room Hub: Update now (started from the admin)' -Force | Out-Null
 
 # Nightly update check (optional)
 Unregister-ScheduledTask -TaskName "$TaskName-Update" -Confirm:$false -ErrorAction SilentlyContinue

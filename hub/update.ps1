@@ -21,6 +21,13 @@ $Log = Join-Path $Here 'data\update.log'
 function Log($m) { $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m"; Add-Content -Path $Log -Value $line; Write-Host $line }
 
 try {
+  # Make sure the admin's "Update now" button has an on-demand task to start (runs as SYSTEM)
+  if (-not (Get-ScheduledTask -TaskName 'WarRoomHub-UpdateNow' -ErrorAction SilentlyContinue)) {
+    $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Here\update.ps1`" -Force"
+    $pr = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName 'WarRoomHub-UpdateNow' -Action $a -Principal $pr -Description 'War Room Hub: Update now (started from the admin)' -Force | Out-Null
+    Log 'Registered the WarRoomHub-UpdateNow task for the admin button'
+  }
   $conf = Get-Content (Join-Path $Here 'update.json') -Raw | ConvertFrom-Json
   $repo = $conf.repo; $branch = if ($conf.branch) { $conf.branch } else { 'main' }
   $port = if ($conf.port) { [int]$conf.port } else { 8080 }
