@@ -258,7 +258,12 @@ function alertsFor(displayId) {
 // Kept in memory only: it never changes saved layouts, timers or alarms, and a restart ends it.
 let demo = { active: false };
 let demoTimer = null;
-const DEMO_SAVERS = ['bigclock', 'starfield', 'xmas', 'rain', 'fireplace', 'marquee', 'fps', 'radar', 'bounce', 'wave'];
+// every wall screensaver; the photo ones join in when there are photos
+function demoSavers() {
+  const m = ['bigclock', 'starfield', 'xmas', 'rain', 'fireplace', 'marquee', 'fps', 'radar', 'bounce', 'wave'];
+  if ((photoIndex.albums[state.screensaver.album || ''] || []).length) m.push('photowall', 'bigphoto');
+  return m;
+}
 function demoDisplays() {
   // Number the screens by their place on the wall (left to right, top to bottom)
   return state.displays.map((d, i) => {
@@ -267,12 +272,13 @@ function demoDisplays() {
   }).sort((a, b) => a.order - b.order).map(x => x.d);
 }
 function demoPanel(p) { return cleanPanel(p); }
+// One fast reel, about a minute: clocks, dashboard, your layouts, timer, time's up, alarm, then every screensaver
 function demoScenes(lap) {
-  const S = demo.seconds, home = homeTz();
+  const home = homeTz();
   const cities = [[home, home.split('/').pop().replace(/_/g, ' ')], ['Europe/London', 'London'], ['America/New_York', 'New York'],
     ['Asia/Tokyo', 'Tokyo'], ['America/Los_Angeles', 'Los Angeles'], ['Asia/Dubai', 'Dubai']];
   const cols = ['red', 'green', 'amber', 'blue', 'orange', 'purple'];
-  const y = zonedParts(home, Date.now()).y, xmas = zonedParts(home, Date.now()).mo === 11 && zonedParts(home, Date.now()).d > 25 ? y + 1 : y;
+  const today = zonedParts(home, Date.now()), xmas = today.mo === 11 && today.d > 25 ? today.y + 1 : today.y;
   // weather: use the first place from your own layouts, else Sydney
   let wx = { label: 'Sydney', lat: -33.87, lon: 151.21, units: 'C' };
   for (const l of state.layouts) for (const p of l.panels) if (p.type === 'weather' && Number.isFinite(+p.lat)) { wx = p; break; }
@@ -280,36 +286,32 @@ function demoScenes(lap) {
     { type: 'analog', label: cities[0][1], tz: home, color: 'amber', showSeconds: true },
     { type: 'date', color: 'green', showCalendar: true },
     { type: 'weather', label: wx.label, lat: wx.lat, lon: wx.lon, units: wx.units || 'C', color: 'auto', showHiLo: true, showCondition: true, showDetails: true, showForecast: true, days: 3 },
-    { type: 'countdown', label: 'Christmas', target: xmas + '-12-25T00:00', color: 'red', units: 'auto' },
+    { type: 'countdown', label: 'Christmas', target: xmas + '-12-25T00:00', color: 'red' },
     { type: 'progress', color: 'blue', bars: ['day', 'week', 'month', 'year'] },
     { type: 'message', text: 'DEMO', color: 'green', blink: true }
   ];
-  // your own layouts, minus cameras and videos (they're heavy and may need setting up)
   const own = state.layouts.filter(l => !l.hidden && l.panels.length && !l.panels.some(p => ['camera', 'media', 'timer', 'alarm'].includes(p.type)));
+  const clockAt = i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: cols[i % 6], showSeconds: true, dateFormat: 'daydate' }];
   const steps = [
-    { name: 'World clocks', seconds: S, panels: i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: cols[i % 6], showSeconds: true, dateFormat: 'daydate' }] },
-    { name: 'Dashboard', seconds: S, panels: i => [mixed[i % mixed.length]] }
+    { name: 'World clocks', seconds: 3, panels: clockAt },
+    { name: 'Dashboard', seconds: 4, panels: i => [mixed[i % mixed.length]] }
   ];
-  if (own.length) steps.push({ name: 'Your layouts', seconds: S, layout: i => own[(i + lap * 6) % own.length] });
-  const tDur = Math.max(8, S - 2);
+  if (own.length) steps.push({ name: 'Your layouts', seconds: 3, layout: i => own[(i + lap * 6) % own.length] });
   steps.push(
-    { name: 'Countdown timer', seconds: tDur, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }] },
-    { name: "Time's up", seconds: 6, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }],
+    { name: 'Countdown timer', seconds: 5, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }] },
+    { name: "Time's up", seconds: 3, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }],
       alert: { title: "TIME'S UP", sub: 'Demo timer', color: 'red', sound: 'klaxon' } },
-    { name: 'Alarm clock', seconds: 6, alarmSoon: true, panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }] },
-    { name: 'Alarm', seconds: 7, alarmText: 'RINGING  ·  Morning briefing', panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }],
+    { name: 'Alarm clock', seconds: 2, alarmSoon: true, panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }] },
+    { name: 'Alarm', seconds: 3, alarmText: 'RINGING  ·  Morning briefing', panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }],
       alert: { title: 'ALARM', sub: 'Morning briefing', color: 'amber', sound: 'bell' } }
   );
-  // a few screensavers each lap, a different few next lap
-  for (let k = 0; k < 4; k++) {
-    const mode = DEMO_SAVERS[(lap * 4 + k) % DEMO_SAVERS.length];
-    steps.push({ name: 'Screensaver: ' + mode, seconds: S, saver: mode, panels: i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: 'red', showSeconds: true }] });
-  }
+  for (const mode of demoSavers()) steps.push({ name: 'Screensaver: ' + mode, seconds: 3, saver: mode, panels: clockAt });
   return steps;
 }
 function hhmmIn(tz, ms) { const p = zonedParts(tz, ms); return String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0'); }
 function demoStep() {
   if (!demo.active) return;
+  if (demo.steps && demo.idx >= demo.steps.length && !demo.loop) return stopDemo(); // reel finished: hand the wall back
   if (!demo.steps || demo.idx >= demo.steps.length) { demo.lap = demo.steps ? demo.lap + 1 : 0; demo.steps = demoScenes(demo.lap); demo.idx = 0; }
   const st = demo.steps[demo.idx++], now = Date.now();
   if (st.alarmSoon) st.alarmText = 'ALARM ' + hhmmIn(homeTz(), now + st.seconds * 1000 + 59000) + '  ·  Morning briefing';
@@ -332,7 +334,8 @@ function demoStep() {
   demoTimer = setTimeout(demoStep, st.seconds * 1000);
 }
 function startDemo(opts) {
-  demo = { active: true, seconds: Math.max(8, Math.min(120, parseInt(opts.seconds, 10) || 15)), sound: opts.sound !== false, lap: 0, steps: null, idx: 0, startedAt: Date.now() };
+  clearTimeout(demoTimer);
+  demo = { active: true, loop: !!opts.loop, sound: opts.sound !== false, lap: 0, steps: null, idx: 0, startedAt: Date.now() };
   console.log('[demo] started');
   demoStep();
 }
@@ -345,7 +348,8 @@ function stopDemo() {
   broadcast();
 }
 function demoPublic() {
-  return demo.active ? { active: true, seconds: demo.seconds, sound: demo.sound, step: demo.step && demo.step.name, stepEnd: demo.stepEnd, startedAt: demo.startedAt } : { active: false };
+  return demo.active ? { active: true, loop: demo.loop, sound: demo.sound, step: demo.step && demo.step.name, n: demo.idx, of: demo.steps ? demo.steps.length : 0,
+    length: demo.steps ? demo.steps.reduce((a, x) => a + x.seconds, 0) : 0, stepEnd: demo.stepEnd, startedAt: demo.startedAt } : { active: false };
 }
 function demoLayoutFor(display) {
   const st = demo.step;

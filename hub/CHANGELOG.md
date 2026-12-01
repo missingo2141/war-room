@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.8.1 — 2026-12-01
+- Demo is now a fast **demo reel** of about a minute (2–5 seconds a scene): clocks, dashboard, your layouts, a timer running out, an alarm ringing, then **every** screensaver (plus the two photo ones when you have photos). It plays once and hands the wall back, or tick **keep looping**. The admin bar shows the scene count as it plays.
+
 ## 1.8.0 — 2026-12-01
 - **Demo mode** (Displays → ✨ Demo mode): a looping show across the wall — world clocks, a dashboard, your own layouts, a countdown timer hitting zero with TIME'S UP, an alarm going off, then a few screensavers (different ones each lap). Choose how long each scene lasts and whether it plays sounds. It changes nothing you've saved; Stop puts every iPad back.
 - **Hide / expand** in the admin: every section folds up with its ▾ arrow (remembered on that browser); each layout expands to list its panels (Expand all / Collapse all); **Hide** tucks unused layouts into a "Hidden layouts" group and out of the display and shuffle pickers.
