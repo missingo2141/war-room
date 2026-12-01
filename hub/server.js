@@ -350,7 +350,7 @@ function simplify(pts, tol) {
   }
   return pts.filter((_, i) => keep[i]);
 }
-const TRAIN_NET_V = 2; // bump when the map format changes: the cached timetable is re-read, not re-downloaded
+const TRAIN_NET_V = 3; // bump when the map format changes: the cached timetable is re-read, not re-downloaded
 const MAJOR_STATIONS = new Set(['Central', 'Town Hall', 'Wynyard', 'Circular Quay', 'Martin Place', 'Museum', 'St James', 'Kings Cross', 'Bondi Junction',
   'Redfern', 'Strathfield', 'Parramatta', 'Chatswood', 'North Sydney', 'Hornsby', 'Epping', 'Lidcombe', 'Granville', 'Blacktown', 'Penrith',
   'Liverpool', 'Sydenham', 'Wolli Creek', 'Hurstville', 'Sutherland', 'International Airport', 'Domestic Airport', 'Mascot', 'Burwood',
@@ -400,7 +400,8 @@ function buildTrainNetwork(zipBuf) {
       }
     }
     st.l = [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    if (MAJOR_STATIONS.has(st.n) || st.l.length >= 4) st.m = 1;
+    st.l.sort((a, b) => (/^T\d/.test(b) ? 1 : 0) - (/^T\d/.test(a) ? 1 : 0) || a.localeCompare(b, undefined, { numeric: true }));
+    if (MAJOR_STATIONS.has(st.n)) st.m = 1;
   }
   const lineRoutes = {};
   for (const [id, r] of Object.entries(routes)) if (r.short && !lineRoutes[r.short]) lineRoutes[r.short] = { c: r.color, n: r.name };
