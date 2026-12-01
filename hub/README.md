@@ -30,6 +30,9 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
+## Demo mode
+Displays → **✨ Demo mode** runs a self-playing show on every iPad until you press **Stop demo**: clocks, a dashboard, your layouts, a timer running out, an alarm ringing and a few wall screensavers. Nothing you've saved is changed.
+
 ## Streams (YouTube & Twitch)
 Admin → **Streams** → + Add stream. Paste a YouTube link (video, live or playlist), a Twitch channel name, or an MP4/HLS stream address, then **▶ Play on…** to pick screens. Press Stop on a display's card to go back to its layout.
 - YouTube plays in YouTube's embedded player and starts muted (iOS rule); tap the iPad for sound. A few videos block embedding.

@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.8.0 — 2026-12-01
+- **Demo mode** (Displays → ✨ Demo mode): a looping show across the wall — world clocks, a dashboard, your own layouts, a countdown timer hitting zero with TIME'S UP, an alarm going off, then a few screensavers (different ones each lap). Choose how long each scene lasts and whether it plays sounds. It changes nothing you've saved; Stop puts every iPad back.
+- **Hide / expand** in the admin: every section folds up with its ▾ arrow (remembered on that browser); each layout expands to list its panels (Expand all / Collapse all); **Hide** tucks unused layouts into a "Hidden layouts" group and out of the display and shuffle pickers.
+
 ## 1.7.0 — 2026-12-01
 - **Streams** section in the admin: save YouTube videos/live streams/playlists, Twitch channels and stream URLs once, then ▶ Play on… any screens.
 - **One picture across the wall**: the Big picture screensaver can show a chosen photo (pick it on the Wall & screensaver card, or press ⧉ wall on any photo).
