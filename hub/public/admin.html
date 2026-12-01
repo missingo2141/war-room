@@ -28,6 +28,20 @@
   section{ margin-bottom:38px; scroll-margin-top:70px; }
   h2{ font-size:13px; letter-spacing:0.25em; text-transform:uppercase; color:var(--muted); margin:0 0 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   h2 .spacer{ flex:1; }
+  main > section > h2{ cursor:pointer; user-select:none; }
+  .caret{ background:none; border:0; color:var(--muted); font-size:14px; padding:0 2px; cursor:pointer; transition:transform .15s; }
+  section.collapsed > h2 .caret{ transform:rotate(-90deg); }
+  section.collapsed > *:not(h2){ display:none !important; }
+  section.collapsed > h2{ margin-bottom:0; }
+  section.collapsed > h2 > :not(.caret):not(.spacer):not(.keep){ display:none; }
+  .lay-detail{ margin:6px 0 2px 22px; display:grid; gap:3px; }
+  .lay-detail div{ font-size:13px; }
+  .item .caret{ align-self:flex-start; margin-top:2px; }
+  .item.collapsed .lay-detail{ display:none; }
+  .item.collapsed .caret{ transform:rotate(-90deg); }
+  .hiddenlays{ margin-top:12px; }
+  .hiddenlays summary{ cursor:pointer; color:var(--muted); font-size:13px; }
+  .demobar{ display:flex; align-items:center; gap:10px; padding:10px 14px; margin-bottom:12px; border:1px solid #6b5a1e; background:rgba(255,200,60,0.08); border-radius:10px; }
   h3{ font-size:12px; letter-spacing:0.2em; text-transform:uppercase; color:var(--muted); margin:18px 0 8px; }
   .grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
   .card{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
@@ -141,7 +155,9 @@
       <button class="small" onclick="sleepAll(true)">Sleep all</button>
       <button class="small" onclick="sleepAll(false)">Wake all</button>
       <button class="small" onclick="addDisplay()">+ Add display</button>
+      <button class="small go" id="demo-btn" onclick="demoDialog()">✨ Demo mode</button>
     </h2>
+    <div class="demobar" id="demo-bar" style="display:none">✨ <b>Demo running</b> <span class="muted">now showing:</span> <span id="demo-step"></span><span class="grow"></span><button class="small danger" onclick="stopDemo()">⏹ Stop demo</button></div>
     <div class="dispwrap">
       <div id="live"></div>
       <div class="grid" id="display-list"></div>
@@ -169,6 +185,8 @@
   <section id="layouts">
     <h2>Layouts <span class="spacer"></span>
       <button class="small" onclick="act('POST','layouts/add-presets',null,'Starter layouts added')">+ Restore starter layouts</button>
+      <button class="small" onclick="expandLayouts(true)">Expand all</button>
+      <button class="small" onclick="expandLayouts(false)">Collapse all</button>
       <button class="small" onclick="editLayout()">+ New layout</button></h2>
     <div class="list" id="layout-list"></div>
   </section>
@@ -339,7 +357,7 @@ async function load(force){
   S = await api('GET', 'state');
   offset = S.serverNow - Date.now();
   const structure = JSON.stringify([S.displays.map(d => ({...d, lastSeen:0, shuffle:{...d.shuffle, index:0, at:0}})), S.layouts, S.timers.map(t=>[t.id,t.name,t.mode,t.duration,t.color,t.sound]),
-    S.scenes, S.settings, S.alarms, S.lists, S.wall, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
+    S.scenes, S.settings, S.alarms, S.lists, S.wall, S.streams, (S.demo || {}).active, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
   if (force || structure !== lastStructure){ lastStructure = structure; renderAll(); }
   else renderStatus();
 }
@@ -355,11 +373,11 @@ function deviceName(ua){
   const m = ua.match(/OS (\d+)[_.](\d+)/); const v = m ? 'iOS ' + m[1] + '.' + m[2] : '';
   return (/iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Macintosh/.test(ua) ? 'Mac/iPadOS' : 'Browser') + (v ? ' · ' + v : '');
 }
-const layoutName = id => { const l = S.layouts.find(x => x.id === id); return l ? l.name : '?'; };
+const layoutName = id => { if (id === 'demo') return '✨ demo'; if (id === 'cast') return '▶ playing'; const l = S.layouts.find(x => x.id === id); return l ? l.name : '?'; };
 
 // ---------------- Displays ----------------
 function renderDisplays(){
-  const opts = id => S.layouts.map(l => `<option value="${esc(l.id)}" ${l.id===id?'selected':''}>${esc(l.name)}</option>`).join('');
+  const opts = id => S.layouts.filter(l => !l.hidden || l.id === id).map(l => `<option value="${esc(l.id)}" ${l.id===id?'selected':''}>${esc(l.name)}</option>`).join('');
   $('#display-list').innerHTML = S.displays.length ? S.displays.map(d => {
     const sh = d.shuffle || {};
     return `
@@ -414,7 +432,7 @@ function editShuffle(id){
   dlg.innerHTML = `
     <h2>Shuffle — ${esc(d.name)}</h2>
     <p class="muted">The display rotates through the layouts you tick. Choosing a single layout from the dropdown later turns shuffle off.</p>
-    <div class="chips">${S.layouts.map(l => `<label><input type="checkbox" value="${esc(l.id)}" ${sh.layouts.includes(l.id)?'checked':''}> ${esc(l.name)}</label>`).join('')}</div>
+    <div class="chips">${S.layouts.filter(l => !l.hidden || sh.layouts.includes(l.id)).map(l => `<label><input type="checkbox" value="${esc(l.id)}" ${sh.layouts.includes(l.id)?'checked':''}> ${esc(l.name)}</label>`).join('')}</div>
     <div class="row" style="margin-top:12px">
       <label class="f">Change every<select id="sh-int">
         ${[[15,'15 seconds'],[30,'30 seconds'],[60,'1 minute'],[120,'2 minutes'],[300,'5 minutes'],[600,'10 minutes'],[1800,'30 minutes'],[3600,'1 hour']]
@@ -662,19 +680,37 @@ function panelSummary(p){
     default: return `✉ "${p.text}"`;
   }
 }
+let layOpen = null;
 function renderLayouts(){
-  $('#layout-list').innerHTML = S.layouts.map(l => {
+  if (!layOpen) layOpen = new Set(lsGet('wr-lay-open', []));
+  const item = l => {
     const on = S.displays.filter(d => d.layoutId === l.id && !(d.shuffle && d.shuffle.enabled)).map(d => d.id);
     const sh = S.displays.filter(d => d.shuffle && d.shuffle.enabled && d.shuffle.layouts.includes(l.id)).map(d => d.id);
-    return `<div class="item">
-      <div class="grow"><strong>${esc(l.name)}</strong><div class="muted">${l.panels.map(p => esc(panelSummary(p))).join(' &nbsp;·&nbsp; ') || 'empty'}</div></div>
+    const open = layOpen.has(l.id);
+    return `<div class="item ${open ? '' : 'collapsed'}" style="flex-wrap:wrap">
+      <button class="caret" onclick="toggleLay('${esc(l.id)}')" title="Show / hide details">▾</button>
+      <div class="grow" style="cursor:pointer" onclick="toggleLay('${esc(l.id)}')"><strong>${esc(l.name)}</strong>
+        <span class="muted"> · ${l.panels.length} panel${l.panels.length === 1 ? '' : 's'}</span>
+        <div class="lay-detail">${l.panels.map((p, i) => `<div><span class="muted">${i + 1}.</span> ${esc(panelSummary(p))}</div>`).join('') || '<div class="muted">empty</div>'}</div></div>
       ${on.length ? `<span class="muted">on ${on.map(esc).join(', ')}</span>` : ''}
       ${sh.length ? `<span class="muted">shuffle ${sh.map(esc).join(', ')}</span>` : ''}
       <button class="small" onclick="editLayout('${esc(l.id)}')">Edit</button>
       <button class="small" onclick="copyLayout('${esc(l.id)}')">Copy</button>
+      <button class="small" title="${l.hidden ? 'Show this layout in the lists again' : 'Tuck it away out of the lists and pickers'}" onclick="hideLayout('${esc(l.id)}', ${!l.hidden})">${l.hidden ? 'Unhide' : 'Hide'}</button>
       <button class="small danger" onclick="if(confirm('Delete layout?'))act('DELETE','layouts/${esc(l.id)}')">✕</button>
     </div>`;
-  }).join('');
+  };
+  const shown = S.layouts.filter(l => !l.hidden), hidden = S.layouts.filter(l => l.hidden);
+  const wasOpen = !!document.querySelector('.hiddenlays[open]');
+  $('#layout-list').innerHTML = shown.map(item).join('') +
+    (hidden.length ? `<details class="hiddenlays" ${wasOpen ? 'open' : ''}><summary>Hidden layouts (${hidden.length})</summary><div class="list" style="margin-top:8px">${hidden.map(item).join('')}</div></details>` : '');
+}
+function toggleLay(id){ layOpen.has(id) ? layOpen.delete(id) : layOpen.add(id); lsSet('wr-lay-open', [...layOpen]); renderLayouts(); }
+function expandLayouts(open){ layOpen = new Set(open ? S.layouts.map(l => l.id) : []); lsSet('wr-lay-open', [...layOpen]); renderLayouts(); }
+async function hideLayout(id, hidden){
+  const l = S.layouts.find(x => x.id === id);
+  const using = S.displays.filter(d => d.layoutId === id).length;
+  await act('PUT', 'layouts/' + id, { ...l, hidden }, hidden ? 'Hidden' + (using ? ' (still showing where it was in use)' : '') : 'Visible again');
 }
 async function copyLayout(id){
   const l = S.layouts.find(x => x.id === id);
@@ -1449,8 +1485,56 @@ async function photoToWall(file){
   await act('PUT', 'screensaver', { mode: 'bigphoto', photo: file, active: true }, 'Showing across the wall — Stop it on the Wall & screensaver card');
 }
 
+// ---------------- Collapsible sections (remembered on this browser) ----------------
+function lsGet(k, d){ try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+function lsSet(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function setupCollapse(){
+  const closed = lsGet('wr-collapsed', []);
+  document.querySelectorAll('main > section').forEach(sec => {
+    const h = sec.querySelector(':scope > h2'); if (!h || h.querySelector('.caret')) return;
+    const b = document.createElement('button'); b.className = 'caret'; b.title = 'Hide / show this section'; b.textContent = '▾';
+    h.insertBefore(b, h.firstChild);
+    const toggle = () => {
+      sec.classList.toggle('collapsed');
+      const now = lsGet('wr-collapsed', []).filter(x => x !== sec.id);
+      if (sec.classList.contains('collapsed')) now.push(sec.id);
+      lsSet('wr-collapsed', now);
+    };
+    b.onclick = e => { e.stopPropagation(); toggle(); };
+    h.addEventListener('click', e => { if (e.target === h || e.target.classList.contains('spacer')) toggle(); });
+    if (closed.includes(sec.id)) sec.classList.add('collapsed');
+  });
+}
+function collapseAll(close){
+  document.querySelectorAll('main > section').forEach(sec => sec.classList.toggle('collapsed', close));
+  lsSet('wr-collapsed', close ? [...document.querySelectorAll('main > section')].map(s => s.id) : []);
+}
+
+// ---------------- Demo mode ----------------
+function demoDialog(){
+  $('#dlg').innerHTML = `<h2>✨ Demo mode <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <p class="muted">Runs a show across the whole wall until you stop it: world clocks, a dashboard, your own layouts, a countdown timer hitting zero, an alarm going off, then a few screensavers (different ones each lap).
+    It doesn't change any of your layouts, timers or alarms; when you stop it every iPad goes straight back to what it was showing.</p>
+    <div class="row"><label class="f">Each scene lasts<select id="dm-sec">${[[10,'10 seconds'],[15,'15 seconds'],[20,'20 seconds'],[30,'30 seconds'],[60,'1 minute']].map(([v,n]) => `<option value="${v}" ${v===15?'selected':''}>${n}</option>`).join('')}</select></label>
+      <label class="row muted"><input type="checkbox" id="dm-sound" checked> play the alarm and timer sounds</label></div>
+    <div class="row"><button class="primary" onclick="startDemo()">▶ Start demo</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  $('#dlg').showModal();
+}
+async function startDemo(){
+  await act('POST', 'demo/start', { seconds: +$('#dm-sec').value, sound: $('#dm-sound').checked }, 'Demo running on the wall');
+  $('#dlg').close();
+}
+async function stopDemo(){ await act('POST', 'demo/stop', null, 'Demo stopped'); }
+function renderDemo(){
+  const d = S.demo || {}, el = $('#demo-bar'); if (!el) return;
+  el.style.display = d.active ? '' : 'none';
+  $('#demo-btn').style.display = d.active ? 'none' : '';
+  if (d.active) $('#demo-step').textContent = d.step || '';
+}
+
 // ---------------- Live bits ----------------
 function renderStatus(){
+  renderDemo();
   S.displays.forEach(d => {
     const card = document.querySelector(`[data-display="${CSS.escape(d.id)}"]`); if (!card) return;
     const online = !!S.online[d.id];
@@ -1473,7 +1557,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; renderLive(); renderCameras(); renderStreams(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; setupCollapse(); renderDemo(); renderLive(); renderCameras(); renderStreams(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;

@@ -254,6 +254,106 @@ function alertsFor(displayId) {
   return alerts.filter(a => a.until > now && (!a.displays.length || a.displays.includes(displayId)));
 }
 
+// ---------- Demo mode: a self-running show across the wall ----------
+// Kept in memory only: it never changes saved layouts, timers or alarms, and a restart ends it.
+let demo = { active: false };
+let demoTimer = null;
+const DEMO_SAVERS = ['bigclock', 'starfield', 'xmas', 'rain', 'fireplace', 'marquee', 'fps', 'radar', 'bounce', 'wave'];
+function demoDisplays() {
+  // Number the screens by their place on the wall (left to right, top to bottom)
+  return state.displays.map((d, i) => {
+    const c = state.wall.cells[d.id];
+    return { d, order: c ? c[1] * state.wall.cols + c[0] : 100 + i };
+  }).sort((a, b) => a.order - b.order).map(x => x.d);
+}
+function demoPanel(p) { return cleanPanel(p); }
+function demoScenes(lap) {
+  const S = demo.seconds, home = homeTz();
+  const cities = [[home, home.split('/').pop().replace(/_/g, ' ')], ['Europe/London', 'London'], ['America/New_York', 'New York'],
+    ['Asia/Tokyo', 'Tokyo'], ['America/Los_Angeles', 'Los Angeles'], ['Asia/Dubai', 'Dubai']];
+  const cols = ['red', 'green', 'amber', 'blue', 'orange', 'purple'];
+  const y = zonedParts(home, Date.now()).y, xmas = zonedParts(home, Date.now()).mo === 11 && zonedParts(home, Date.now()).d > 25 ? y + 1 : y;
+  // weather: use the first place from your own layouts, else Sydney
+  let wx = { label: 'Sydney', lat: -33.87, lon: 151.21, units: 'C' };
+  for (const l of state.layouts) for (const p of l.panels) if (p.type === 'weather' && Number.isFinite(+p.lat)) { wx = p; break; }
+  const mixed = [
+    { type: 'analog', label: cities[0][1], tz: home, color: 'amber', showSeconds: true },
+    { type: 'date', color: 'green', showCalendar: true },
+    { type: 'weather', label: wx.label, lat: wx.lat, lon: wx.lon, units: wx.units || 'C', color: 'auto', showHiLo: true, showCondition: true, showDetails: true, showForecast: true, days: 3 },
+    { type: 'countdown', label: 'Christmas', target: xmas + '-12-25T00:00', color: 'red', units: 'auto' },
+    { type: 'progress', color: 'blue', bars: ['day', 'week', 'month', 'year'] },
+    { type: 'message', text: 'DEMO', color: 'green', blink: true }
+  ];
+  // your own layouts, minus cameras and videos (they're heavy and may need setting up)
+  const own = state.layouts.filter(l => !l.hidden && l.panels.length && !l.panels.some(p => ['camera', 'media', 'timer', 'alarm'].includes(p.type)));
+  const steps = [
+    { name: 'World clocks', seconds: S, panels: i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: cols[i % 6], showSeconds: true, dateFormat: 'daydate' }] },
+    { name: 'Dashboard', seconds: S, panels: i => [mixed[i % mixed.length]] }
+  ];
+  if (own.length) steps.push({ name: 'Your layouts', seconds: S, layout: i => own[(i + lap * 6) % own.length] });
+  const tDur = Math.max(8, S - 2);
+  steps.push(
+    { name: 'Countdown timer', seconds: tDur, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }] },
+    { name: "Time's up", seconds: 6, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }],
+      alert: { title: "TIME'S UP", sub: 'Demo timer', color: 'red', sound: 'klaxon' } },
+    { name: 'Alarm clock', seconds: 6, alarmSoon: true, panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }] },
+    { name: 'Alarm', seconds: 7, alarmText: 'RINGING  ·  Morning briefing', panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }],
+      alert: { title: 'ALARM', sub: 'Morning briefing', color: 'amber', sound: 'bell' } }
+  );
+  // a few screensavers each lap, a different few next lap
+  for (let k = 0; k < 4; k++) {
+    const mode = DEMO_SAVERS[(lap * 4 + k) % DEMO_SAVERS.length];
+    steps.push({ name: 'Screensaver: ' + mode, seconds: S, saver: mode, panels: i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: 'red', showSeconds: true }] });
+  }
+  return steps;
+}
+function hhmmIn(tz, ms) { const p = zonedParts(tz, ms); return String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0'); }
+function demoStep() {
+  if (!demo.active) return;
+  if (!demo.steps || demo.idx >= demo.steps.length) { demo.lap = demo.steps ? demo.lap + 1 : 0; demo.steps = demoScenes(demo.lap); demo.idx = 0; }
+  const st = demo.steps[demo.idx++], now = Date.now();
+  if (st.alarmSoon) st.alarmText = 'ALARM ' + hhmmIn(homeTz(), now + st.seconds * 1000 + 59000) + '  ·  Morning briefing';
+  demo.step = st; demo.stepStart = now; demo.stepEnd = now + st.seconds * 1000;
+  // fresh timers for the timer scene; frozen at the end for "time's up"
+  if (st.timer && !st.alert) {
+    demo.timers = {
+      __demo: { id: '__demo', name: 'Demo countdown', mode: 'countdown', duration: st.seconds, running: true, startedAt: now, accumulated: 0, urgentAt: 5, color: 'red', sound: 'none', flash: true },
+      __demo_sw: { id: '__demo_sw', name: 'Stopwatch', mode: 'stopwatch', duration: 60, running: true, startedAt: now, accumulated: 0, urgentAt: 0, color: 'green', sound: 'none', flash: false }
+    };
+  }
+  if (st.alert && st.timer) {
+    const t = demo.timers.__demo; t.running = false; t.accumulated = t.duration * 1000; t.startedAt = 0;
+    demo.timers.__demo_sw.accumulated = now - demo.timers.__demo_sw.startedAt; demo.timers.__demo_sw.running = false;
+  }
+  alerts = alerts.filter(a => a.source !== 'demo');
+  if (st.alert) raiseAlert(Object.assign({}, st.alert, { sound: demo.sound ? st.alert.sound : 'none', source: 'demo', until: demo.stepEnd }));
+  else broadcast();
+  clearTimeout(demoTimer);
+  demoTimer = setTimeout(demoStep, st.seconds * 1000);
+}
+function startDemo(opts) {
+  demo = { active: true, seconds: Math.max(8, Math.min(120, parseInt(opts.seconds, 10) || 15)), sound: opts.sound !== false, lap: 0, steps: null, idx: 0, startedAt: Date.now() };
+  console.log('[demo] started');
+  demoStep();
+}
+function stopDemo() {
+  if (!demo.active) return;
+  clearTimeout(demoTimer);
+  demo = { active: false };
+  alerts = alerts.filter(a => a.source !== 'demo');
+  console.log('[demo] stopped');
+  broadcast();
+}
+function demoPublic() {
+  return demo.active ? { active: true, seconds: demo.seconds, sound: demo.sound, step: demo.step && demo.step.name, stepEnd: demo.stepEnd, startedAt: demo.startedAt } : { active: false };
+}
+function demoLayoutFor(display) {
+  const st = demo.step;
+  const i = Math.max(0, demoDisplays().indexOf(display));
+  if (st.layout) return st.layout(i);
+  return { id: 'demo', name: 'Demo: ' + st.name, direction: 'column', panels: st.panels(i).map(demoPanel) };
+}
+
 // ---------- Alarms ----------
 function nextAlarmFire(al, from) {
   // Next time this alarm will fire, as epoch ms (searches 8 days ahead)
@@ -672,7 +772,8 @@ function payloadFor(client) {
   } else {
     display = client.mirror ? byId(state.displays, client.id) : ensureDisplay(client.id);
     // "Play on…" from the admin temporarily replaces the layout
-    layout = display.cast ? { id: 'cast', name: 'Now playing', direction: 'column', panels: [display.cast] }
+    layout = demo.active && demo.step ? demoLayoutFor(display)
+      : display.cast ? { id: 'cast', name: 'Now playing', direction: 'column', panels: [display.cast] }
       : byId(state.layouts, effectiveLayoutId(display)) || null;
   }
   const timers = {}, zones = {}, lists = {}, weather = {};
@@ -684,11 +785,11 @@ function payloadFor(client) {
     for (const p of layout.panels) {
       const ptz = p.tz || tz;
       if (p.tz !== undefined || ['clock', 'analog'].includes(p.type)) zones[ptz] = tzOffsetMinutes(ptz);
-      if (p.type === 'timer') { const t = byId(state.timers, p.timerId); if (t) timers[t.id] = t; }
+      if (p.type === 'timer') { const t = byId(state.timers, p.timerId) || (demo.active && demo.timers && demo.timers[p.timerId]); if (t) timers[t.id] = t; }
       if (p.type === 'tasks') { const l = byId(state.lists, p.listId); if (l) lists[l.id] = l; }
       if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
       if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
-      if (p.type === 'alarm') alarm = alarmSummary(p.alarmId);
+      if (p.type === 'alarm') alarm = demo.active && demo.step && demo.step.alarmText ? { text: demo.step.alarmText } : alarmSummary(p.alarmId);
       if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; p.cameraVideo = !!(c && camUsesVideo(c)); }
       if (p.type === 'media' && p.source === 'folder') {
         const pre = p.folder ? p.folder + '/' : '';
@@ -714,6 +815,9 @@ function payloadFor(client) {
   const saver = client.previewSaver
     ? { active: true, mode: client.previewSaver, text: ss.text, color: ss.color, speed: ss.speed, startedAt: SERVER_START }
     : { active: !!(ss.active && wall), mode: ss.mode, text: ss.text, color: ss.color, speed: ss.speed, startedAt: ss.startedAt };
+  if (!client.previewSaver && demo.active && demo.step && demo.step.saver) {
+    saver.active = !!wall; saver.mode = demo.step.saver; saver.startedAt = demo.stepStart; saver.text = ss.text || 'WAR ROOM';
+  } else if (!client.previewSaver && demo.active) saver.active = false;
   saver.photoInterval = ss.photoInterval || 12;
   saver.photo = client.previewSaver ? (client.previewPhoto || ss.photo || '') : (ss.photo || '');
   if (saver.active && ['cycle', 'photowall', 'bigphoto'].includes(saver.mode)) {
@@ -958,6 +1062,7 @@ function cleanLayout(l) {
   return {
     name: str(l.name || 'Layout'),
     direction: ['auto', 'column', 'row', 'grid'].includes(l.direction) ? l.direction : 'auto',
+    hidden: !!l.hidden,
     panels: (Array.isArray(l.panels) ? l.panels : []).slice(0, 9).map(cleanPanel)
   };
 }
@@ -1030,9 +1135,16 @@ async function api(req, res, parts) {
     const nextAlarms = {};
     for (const a of state.alarms) nextAlarms[a.id] = a.snoozeUntil > now ? a.snoozeUntil : nextAlarmFire(a, now);
     for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
+    if (demo.active) for (const d of state.displays) showing[d.id] = 'demo';
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
-    return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+    return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
+  }
+
+  // ---- Demo mode ----
+  if (kind === 'demo' && method === 'POST') {
+    if (id === 'start') startDemo(body || {}); else if (id === 'stop') stopDemo(); else return json(res, 404, { error: 'start or stop' });
+    return json(res, 200, { ok: true, demo: demoPublic() });
   }
 
   // ---- Saved streams (YouTube, Twitch, stream URLs) ----
