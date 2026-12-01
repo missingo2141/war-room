@@ -193,7 +193,8 @@
     if (s === soundState && reportedSound) return;
     soundState = s; reportedSound = true;
     soundUnlocked = s === 'ready';
-    if (DISPLAY_ID && !MIRROR) xhr('POST', '/api/public/status/' + encodeURIComponent(DISPLAY_ID) + '?sound=' + s, function () {}, function () {});
+    // also tells the admin which version of this page the iPad is running
+    if (DISPLAY_ID && !MIRROR) xhr('POST', '/api/public/status/' + encodeURIComponent(DISPLAY_ID) + '?sound=' + s + '&v=' + encodeURIComponent((cfg && cfg.appVersion) || ''), function () {}, function () {});
   }
   var reportedSound = false;
   function tryPlay(el, ok, fail) {
@@ -952,8 +953,63 @@
     }
   };
 
+  // --- Camera (printer, UniFi Protect, RTSP...) ---
+  // The server turns each camera into JPEG frames. We ask for "a frame newer
+  // than the last one", so the picture updates as fast as the camera allows,
+  // capped by the panel's fps. A fresh <img> per frame is swapped in once
+  // loaded, so there's never a half-drawn picture.
+  var buildGen = 0;
+  TYPES.camera = {
+    build: function (o) {
+      var p = o.cfg;
+      o.el.innerHTML = '<div class="cam"><div class="cam-slot"></div><div class="cam-label"></div><div class="cam-msg"></div></div>';
+      o.slot = o.el.querySelector('.cam-slot'); o.label = o.el.querySelector('.cam-label'); o.msg = o.el.querySelector('.cam-msg');
+      setTxt(o.label, p.cameraName || ''); o.label.style.display = p.showLabel !== false && p.cameraName ? '' : 'none';
+      o.gen = buildGen; o.after = 0; o.fails = 0;
+      if (!p.cameraId) { setTxt(o.msg, 'CHOOSE A CAMERA IN THE ADMIN'); return; }
+      setTxt(o.msg, 'CONNECTING…');
+      camNext(o);
+    },
+    render: function () { return false; },
+    fit: function (o) {
+      var w = o.el.clientWidth;
+      o.label.style.fontSize = Math.max(10, Math.min(w * 0.025, 22)) + 'px';
+      o.msg.style.fontSize = Math.max(11, Math.min(w * 0.028, 26)) + 'px';
+    }
+  };
+  function camNext(o) {
+    if (o.gen !== buildGen) return; // the layout changed; this panel is gone
+    var hidden = hasClass(body, 'sleeping') || hasClass(body, 'saving');
+    if (hidden) { setTimeout(function () { camNext(o); }, 2000); return; }
+    var p = o.cfg, started = Date.now(), img = new Image();
+    var maxFps = MIRROR ? 0.5 : (p.fps || 4);
+    img.className = 'cam-img';
+    img.style.objectFit = p.fit === 'contain' ? 'contain' : 'cover';
+    img.onload = function () {
+      if (o.gen !== buildGen) return;
+      o.fails = 0; o.msg.style.display = 'none';
+      if (o.cur) o.slot.replaceChild(img, o.cur); else o.slot.appendChild(img);
+      o.cur = img;
+      setTimeout(function () { camNext(o); }, Math.max(0, 1000 / maxFps - (Date.now() - started)));
+    };
+    img.onerror = function () {
+      if (o.gen !== buildGen) return;
+      o.fails++;
+      // Ask why (wrong access code, printer off, ffmpeg missing...) and show it
+      xhr('GET', '/cam/' + encodeURIComponent(p.cameraId) + '/status', function (txt) {
+        var st = {}; try { st = JSON.parse(txt); } catch (e) { /* ignore */ }
+        setTxt(o.msg, (o.cur ? 'RECONNECTING — ' : '') + (st.error || 'WAITING FOR THE CAMERA…').toUpperCase());
+        o.msg.style.display = '';
+      }, function () {});
+      setTimeout(function () { camNext(o); }, Math.min(10000, 1500 * o.fails));
+    };
+    o.after = now() - 50;
+    img.src = '/cam/' + encodeURIComponent(p.cameraId) + '.jpg?after=' + Math.floor(o.after);
+  }
+
   // ---------- Build / tick / fit ----------
   function build() {
+    buildGen++; // stops camera loops of the old panels
     var hadVideo = vidOwner;
     vidOwner = null; ytFrames = [];
     board.innerHTML = '';
@@ -1050,7 +1106,7 @@
   var identTimer = null;
   function identify(data) {
     setTxt($('ident-id'), data.id || DISPLAY_ID || '');
-    setTxt($('ident-name'), data.name || '');
+    setTxt($('ident-name'), (data.name || '') + ((cfg && cfg.appVersion) ? '  \u00b7  v' + cfg.appVersion : ''));
     addClass(body, 'identify');
     clearTimeout(identTimer);
     identTimer = setTimeout(function () { removeClass(body, 'identify'); }, 10000);

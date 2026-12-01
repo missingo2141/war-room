@@ -38,6 +38,11 @@ function computeVersion() {
   return h.digest('hex').slice(0, 10);
 }
 const VERSION = computeVersion();
+// The human version number (package.json); bump it for every release, see CHANGELOG.md
+let APP_VERSION = '0.0.0';
+// Set by the Windows start script, the Docker image and the systemd unit: something restarts us if we exit
+const SUPERVISED = !!process.env.WARROOM_SUPERVISED || (process.platform === 'win32' && fs.existsSync(path.join(__dirname, 'start.cmd')));
+try { APP_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version; } catch (e) { /* ignore */ }
 
 // ---------- Starter layouts ----------
 const clockP = (label, tz, extra) => Object.assign({ type: 'clock', label, tz, color: 'red', showSeconds: true, dateFormat: 'daydate', dateLarge: false, hour12: false, chime: 'none' }, extra || {});
@@ -94,6 +99,7 @@ function defaultState() {
     ],
     displays: [],
     scenes: [],
+    cameras: [],
     // 2 across x 3 down; iPads 1-6 numbered left to right, top to bottom
     wall: { cols: 2, rows: 3, orientation: 'landscape', gap: 0.15, cells: { 1: [0, 0], 2: [1, 0], 3: [0, 1], 4: [1, 1], 5: [0, 2], 6: [1, 2] } },
     screensaver: { active: false, mode: 'cycle', text: 'WAR ROOM', color: 'red', speed: 1, startedAt: 0, endAt: 0,
@@ -115,7 +121,7 @@ function loadState() {
   const d = defaultState();
   state.settings = Object.assign({}, d.settings, state.settings || {});
   state.settings.schedule = Object.assign({}, d.settings.schedule, state.settings.schedule || {});
-  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists']) if (!Array.isArray(state[k])) state[k] = d[k];
+  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras']) if (!Array.isArray(state[k])) state[k] = d[k];
   state.wall = Object.assign({}, d.wall, state.wall || {});
   state.screensaver = Object.assign({}, d.screensaver, state.screensaver || {});
   if (state.wall.cols === 3 && state.wall.rows === 2 && !Object.keys(state.wall.cells || {}).length) state.wall = d.wall;
@@ -421,6 +427,192 @@ function parseYouTube(u) {
   return { videoId: id, listId: id ? '' : list };
 }
 
+// ---------- Cameras ----------
+// Every camera becomes a stream of JPEG frames that the iPads fetch from
+// /cam/<id>.jpg. A camera only runs while something is looking at it, and
+// stops 20 seconds after the last viewer. Sources:
+//   bambu (P1/A1)  - the printer's own JPEG-over-TLS protocol on port 6000 (built in)
+//   bambu (X1/H2)  - RTSPS on port 322, converted by ffmpeg
+//   unifi          - Protect Integration API snapshots (API key), or its RTSP URL via ffmpeg
+//   rtsp / mjpeg / snapshot - any other camera
+const tls = require('tls');
+const { spawn } = require('child_process');
+const IDLE_MS = 20000;
+const cams = {}; // id -> runtime
+function findFfmpeg() {
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const tries = [process.env.FFMPEG_PATH, path.join(__dirname, 'bin', exe)]
+    .concat(String(process.env.PATH || '').split(path.delimiter).map(d => path.join(d, exe)));
+  for (const t of tries) { try { if (t && fs.statSync(t).isFile()) return t; } catch (e) { /* next */ } }
+  return null;
+}
+const redact = s => String(s || '').replace(/\/\/[^@\s/]*@/g, '//***@').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
+function camRt(id) {
+  return cams[id] || (cams[id] = { frame: null, frameAt: 0, error: '', lastView: 0, running: false, stop: null, waiters: [], count: 0, fps: 0, fpsMark: Date.now(), retry: null });
+}
+function camFrame(rt, buf) {
+  rt.frame = buf; rt.frameAt = Date.now(); rt.error = ''; rt.count++; rt.failStreak = 0;
+  const w = rt.waiters; rt.waiters = []; w.forEach(f => f());
+}
+// Split a byte stream into JPEG images (ffmpeg output, MJPEG streams)
+function jpegSplitter(onFrame) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    for (;;) {
+      const s = buf.indexOf(Buffer.from([0xff, 0xd8]));
+      if (s < 0) { buf = buf.subarray(Math.max(0, buf.length - 1)); return; }
+      const e = buf.indexOf(Buffer.from([0xff, 0xd9]), s + 2);
+      if (e < 0) { buf = buf.subarray(s); if (buf.length > 20e6) buf = Buffer.alloc(0); return; }
+      onFrame(Buffer.from(buf.subarray(s, e + 2)));
+      buf = buf.subarray(e + 2);
+    }
+  };
+}
+function httpGet(url, headers, onResponse, onError) {
+  const u = new URL(url);
+  const mod = u.protocol === 'https:' ? require('https') : http;
+  const req = mod.request(u, { headers: Object.assign({ 'User-Agent': 'war-room-hub' }, headers || {}), rejectUnauthorized: false, timeout: 12000 }, onResponse);
+  req.on('timeout', () => req.destroy(new Error('Timed out')));
+  req.on('error', onError);
+  req.end();
+  return req;
+}
+function getBuffer(url, headers) {
+  return new Promise((resolve, reject) => {
+    httpGet(url, headers, res => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => (res.statusCode === 200 ? resolve(Buffer.concat(parts)) : reject(new Error('HTTP ' + res.statusCode + (res.statusCode === 401 ? ' (check the API key)' : '')))));
+    }, reject);
+  });
+}
+// Bambu P1/A1: TLS to port 6000, an 80-byte login (bblp + access code), then
+// frames of a 16-byte header (JPEG length in the first 3 bytes) + the JPEG.
+function bambuSource(cam, onFrame, onErr, onEnd) {
+  const sock = tls.connect({ host: cam.host, port: 6000, rejectUnauthorized: false }, () => {
+    const auth = Buffer.alloc(80);
+    auth.writeUInt32LE(0x40, 0); auth.writeUInt32LE(0x3000, 4);
+    auth.write('bblp', 16, 'ascii'); auth.write(String(cam.accessCode || ''), 48, 'ascii');
+    sock.write(auth);
+  });
+  let buf = Buffer.alloc(0), need = 0, gotFrame = false, failed = false;
+  sock.on('data', d => {
+    buf = buf.length ? Buffer.concat([buf, d]) : d;
+    for (;;) {
+      if (!need) {
+        if (buf.length < 16) return;
+        need = buf.readUIntLE(0, 3); buf = buf.subarray(16);
+        if (!need || need > 8e6) { onErr('Unexpected data from the printer'); sock.destroy(); return; }
+      }
+      if (buf.length < need) return;
+      const jpg = Buffer.from(buf.subarray(0, need)); buf = buf.subarray(need); need = 0;
+      if (jpg[0] === 0xff && jpg[1] === 0xd8) { gotFrame = true; onFrame(jpg); }
+    }
+  });
+  sock.setTimeout(20000, () => { onErr('No picture from the printer for 20s — check the access code, and that its camera is on'); sock.destroy(); });
+  sock.on('error', e => { failed = true; onErr(e.code === 'ECONNREFUSED' ? 'The printer refused the connection on port 6000' : e.code === 'EHOSTUNREACH' || e.code === 'ETIMEDOUT' ? 'Printer not reachable at ' + cam.host : e.message); });
+  // The printer simply hangs up when the access code is wrong
+  sock.on('close', () => { if (!gotFrame && !failed) onErr('The printer closed the connection — check the access code, and that LAN liveview/camera is on'); onEnd(); });
+  return () => sock.destroy();
+}
+function ffmpegSource(url, fps, onFrame, onErr, onEnd) {
+  const exe = findFfmpeg();
+  if (!exe) { onErr('ffmpeg is needed for this camera — run install-windows.ps1 -Ffmpeg on the server'); setTimeout(onEnd, 0); return () => {}; }
+  const args = ['-hide_banner', '-loglevel', 'error'];
+  if (/^rtsps?:/i.test(url)) args.push('-rtsp_transport', 'tcp');
+  args.push('-i', url, '-an', '-vf', `fps=${fps},scale='min(1280,iw)':-2`, '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1');
+  const p = spawn(exe, args, { windowsHide: true });
+  let err = '';
+  p.stderr.on('data', d => { err = (err + d).slice(-600); });
+  p.stdout.on('data', jpegSplitter(onFrame));
+  p.on('error', e => onErr(e.message));
+  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err)); onEnd(); });
+  return () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } };
+}
+function pollSource(getter, everyMs, onFrame, onErr, onEnd) {
+  let stopped = false;
+  (async () => {
+    while (!stopped) {
+      const t = Date.now();
+      try { onFrame(await getter()); } catch (e) { onErr(redact(e.message)); await new Promise(r => setTimeout(r, 4000)); }
+      await new Promise(r => setTimeout(r, Math.max(150, everyMs - (Date.now() - t))));
+    }
+    onEnd();
+  })();
+  return () => { stopped = true; };
+}
+function mjpegSource(url, onFrame, onErr, onEnd) {
+  const req = httpGet(url, {}, res => {
+    if (res.statusCode !== 200) { onErr('HTTP ' + res.statusCode); res.resume(); return; }
+    res.on('data', jpegSplitter(onFrame));
+  }, e => onErr(redact(e.message)));
+  req.on('close', onEnd);
+  return () => req.destroy();
+}
+function protectUrl(cam, p) { return 'https://' + String(cam.host).replace(/^https?:\/\//, '').replace(/\/+$/, '') + '/proxy/protect/integration/v1' + p; }
+function camOpen(cam, rt) {
+  const onFrame = b => camFrame(rt, b), onErr = m => { rt.error = m; };
+  const fps = Math.max(1, Math.min(10, cam.fps || 4));
+  switch (cam.type) {
+    case 'bambu':
+      if (cam.model === 'x1') return ffmpegSource(`rtsps://bblp:${encodeURIComponent(cam.accessCode || '')}@${cam.host}:322/streaming/live/1`, fps, onFrame, onErr, () => camEnded(cam, rt));
+      return bambuSource(cam, onFrame, onErr, () => camEnded(cam, rt));
+    case 'unifi':
+      if (cam.mode === 'rtsp') return ffmpegSource(cam.url, fps, onFrame, onErr, () => camEnded(cam, rt));
+      return pollSource(() => getBuffer(protectUrl(cam, '/cameras/' + encodeURIComponent(cam.cameraId) + '/snapshot'), { 'X-API-KEY': cam.apiKey }),
+        1000 / Math.min(fps, 2), onFrame, onErr, () => camEnded(cam, rt));
+    case 'mjpeg': return mjpegSource(cam.url, onFrame, onErr, () => camEnded(cam, rt));
+    case 'snapshot': return pollSource(() => getBuffer(cam.url), 1000 / Math.min(fps, 4), onFrame, onErr, () => camEnded(cam, rt));
+    default: return ffmpegSource(cam.url, fps, onFrame, onErr, () => camEnded(cam, rt)); // rtsp and anything ffmpeg can open
+  }
+}
+function camEnded(cam, rt) {
+  rt.stop = null;
+  if (!rt.running) return;
+  // Still being watched: try again in a few seconds
+  clearTimeout(rt.retry);
+  rt.failStreak = (rt.failStreak || 0) + 1; // 4s, 8s, 16s... up to a minute while it keeps failing
+  rt.retry = setTimeout(() => { if (rt.running && !rt.stop) { const c = byId(state.cameras, cam.id); if (c) rt.stop = camOpen(c, rt); } },
+    Math.min(60000, 4000 * Math.pow(2, Math.min(4, rt.failStreak - 1))));
+}
+function camWatch(id) {
+  const cam = byId(state.cameras || [], id);
+  if (!cam) return null;
+  const rt = camRt(id);
+  rt.lastView = Date.now();
+  if (!rt.running) { rt.running = true; rt.error = ''; rt.stop = camOpen(cam, rt); }
+  return rt;
+}
+function camStop(id) {
+  const rt = cams[id]; if (!rt) return;
+  rt.running = false; clearTimeout(rt.retry);
+  if (rt.stop) { try { rt.stop(); } catch (e) { /* ignore */ } rt.stop = null; }
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, rt] of Object.entries(cams)) {
+    if (rt.running && now - rt.lastView > IDLE_MS) camStop(id);
+    if (!byId(state.cameras || [], id)) { camStop(id); delete cams[id]; }
+    rt.fps = Math.round(rt.count / ((now - rt.fpsMark) / 1000) * 10) / 10; rt.count = 0; rt.fpsMark = now;
+  }
+}, 5000);
+// Secrets (access codes, API keys) never go back to the browser
+const camPublic = c => Object.assign({}, c, { accessCode: undefined, apiKey: undefined, hasSecret: !!(c.accessCode || c.apiKey),
+  url: c.url ? redact(c.url) : '' });
+function cleanCamera(b, old) {
+  const type = ['bambu', 'unifi', 'rtsp', 'mjpeg', 'snapshot'].includes(b.type) ? b.type : 'rtsp';
+  const keep = (k) => (b[k] !== undefined && b[k] !== '' ? str(b[k], 300) : (old && old[k]) || '');
+  const c = { name: str(b.name || 'Camera', 60), type, fps: Math.max(1, Math.min(10, parseInt(b.fps, 10) || 4)) };
+  if (type === 'bambu') Object.assign(c, { host: str(b.host, 100).trim(), model: b.model === 'x1' ? 'x1' : 'p1', accessCode: keep('accessCode') });
+  else if (type === 'unifi') Object.assign(c, { host: str(b.host, 100).trim(), apiKey: keep('apiKey'), cameraId: str(b.cameraId, 80),
+    mode: b.mode === 'rtsp' ? 'rtsp' : 'snapshot', url: b.mode === 'rtsp' ? keep('url') : '' });
+  else c.url = keep('url');
+  // a URL shown back to the admin is redacted; don't save the redacted copy over the real one
+  if (c.url && c.url.includes('//***@') && old && old.url) c.url = old.url;
+  return c;
+}
+
 // ---------- What each iPad gets ----------
 function payloadFor(client) {
   let display, layout;
@@ -447,6 +639,7 @@ function payloadFor(client) {
       if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
       if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
       if (p.type === 'alarm') alarm = alarmSummary(p.alarmId);
+      if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; }
       if (p.type === 'media' && p.source === 'folder') {
         const pre = p.folder ? p.folder + '/' : '';
         p.files = videoIndex.files.filter(f => f.ok && f.path.startsWith(pre)).slice(0, 2000).map(f => f.path);
@@ -478,6 +671,7 @@ function payloadFor(client) {
   }
   return {
     version: VERSION,
+    appVersion: APP_VERSION,
     serverNow: Date.now(),
     defaultTz: tz,
     display: { id: display.id, name: display.name, sleep: !!display.sleep, muted: !!display.muted, volume: display.volume == null ? 80 : display.volume },
@@ -692,6 +886,9 @@ function cleanPanel(p) {
     case 'photos':
       return { type: 'photos', album: str(p.album, 80).replace(/[\\/]/g, ''), interval: Math.max(3, Math.min(3600, parseInt(p.interval, 10) || 20)),
         order: p.order === 'name' ? 'name' : 'random', fit: p.fit === 'contain' ? 'contain' : 'cover', caption: !!p.caption, color: color(p.color) };
+    case 'camera':
+      return { type: 'camera', cameraId: str(p.cameraId, 60), fit: p.fit === 'contain' ? 'contain' : 'cover', showLabel: p.showLabel !== false,
+        fps: Math.max(1, Math.min(10, parseInt(p.fps, 10) || 4)) };
     case 'media': {
       const source = ['file', 'folder', 'youtube', 'twitch', 'url'].includes(p.source) ? p.source : 'file';
       const out = { type: 'media', source, file: str(p.file, 400), folder: str(p.folder, 400), url: '', channel: '', videoId: '', listId: '', youtube: '',
@@ -750,7 +947,8 @@ async function publicApi(req, res, parts) {
     // Each iPad reports whether iOS is letting it play sound (it needs one tap after loading)
     const d = byId(state.displays, id);
     const snd = new URL(req.url, 'http://x').searchParams.get('sound');
-    if (d && ['ready', 'locked'].includes(snd)) { soundStatus[id] = { sound: snd, at: Date.now() }; }
+    const v = new URL(req.url, 'http://x').searchParams.get('v');
+    if (d && ['ready', 'locked'].includes(snd)) { soundStatus[id] = { sound: snd, at: Date.now(), v: v ? String(v).slice(0, 20) : '' }; }
     return json(res, 200, { ok: true });
   }
   if (kind === 'lists' && sub === 'items' && action === 'toggle') {
@@ -781,37 +979,87 @@ async function api(req, res, parts) {
     const nextAlarms = {};
     for (const a of state.alarms) nextAlarms[a.id] = a.snoozeUntil > now ? a.snoozeUntil : nextAlarmFire(a, now);
     for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
-    return json(res, 200, { ...state, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, pinRequired: !!ADMIN_PIN,
+    const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
+    return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
+  }
+
+  // ---- Cameras ----
+  if (kind === 'cameras') {
+    if (method === 'POST' && id === 'unifi-list') {
+      // List the cameras on a UniFi Protect console (API key from the form, or the saved one)
+      const saved = body.cameraRef && byId(state.cameras, body.cameraRef);
+      const host = body.host || (saved && saved.host), key = body.apiKey || (saved && saved.apiKey);
+      if (!host || !key) return json(res, 400, { error: 'Enter the console address and API key' });
+      try {
+        const list = JSON.parse((await getBuffer(protectUrl({ host }, '/cameras'), { 'X-API-KEY': key, Accept: 'application/json' })).toString());
+        return json(res, 200, { cameras: (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.id, name: c.name, state: c.state, model: c.modelKey || c.type || '' })) });
+      } catch (e) { return json(res, 200, { error: 'Could not list cameras: ' + redact(e.message) }); }
+    }
+    if (method === 'POST' && !id) {
+      const c = Object.assign({ id: uniqueId(state.cameras, body.name || 'camera') }, cleanCamera(body));
+      state.cameras.push(c);
+      return done({ ok: true, id: c.id });
+    }
+    const c = id && byId(state.cameras, id);
+    if (!c) return json(res, 404, { error: 'No such camera' });
+    if (method === 'PUT') { Object.assign(c, cleanCamera(body, c)); camStop(c.id); return done(); }
+    if (method === 'DELETE') { state.cameras = state.cameras.filter(x => x !== c); camStop(c.id); return done(); }
+  }
+
+  // ---- Restart the server (it comes straight back when run by the installer, Docker or systemd) ----
+  if (kind === 'restart' && method === 'POST') {
+    json(res, 200, { ok: true, supervised: SUPERVISED });
+    console.log('[restart] requested from the admin');
+    setTimeout(() => { clearTimeout(saveTimer); try { writeStateNow(); } catch (e) { /* ignore */ } process.exit(0); }, 400);
+    return;
   }
 
   // ---- Updates from GitHub (Windows install: update.ps1 next to server.js) ----
   if (kind === 'update') {
-    const script = path.join(__dirname, 'update.ps1');
+    const script = path.join(__dirname, 'update.ps1'), confFile = path.join(__dirname, 'update.json');
     // (PowerShell 5 writes JSON with a byte-order mark, which JSON.parse rejects)
-    const readJson = f => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/^\uFEFF/, ''));
+    const readJson = f => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/^﻿/, ''));
     let conf = {}; try { conf = readJson('update.json'); } catch (e) { /* not configured */ }
     let current = {}; try { current = readJson('VERSION.json'); } catch (e) { /* first install */ }
     const supported = process.platform === 'win32' && fs.existsSync(script) && !!conf.repo;
-    if (method === 'GET') {
-      const out = { supported, repo: conf.repo || '', branch: conf.branch || 'main', current, autoUpdate: !!conf.autoUpdate, version: VERSION };
+    const gh = (u) => fetch(u, { headers: { 'User-Agent': 'war-room-hub', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
+    if (method === 'PUT') {
+      // Choose the branch updates come from (e.g. a pull-request branch before it is merged)
+      if (!conf.repo) return json(res, 400, { error: 'Updates are not set up: run install-windows.ps1 on the server first' });
+      if (body.branch) conf.branch = String(body.branch).replace(/[^\w./-]/g, '').slice(0, 100);
+      fs.writeFileSync(confFile, JSON.stringify(conf, null, 2));
+      return json(res, 200, { ok: true, branch: conf.branch });
+    }
+    if (method === 'GET' && !id) {
+      const branch = conf.branch || 'main';
+      const out = { supported, repo: conf.repo || '', branch, current, autoUpdate: !!conf.autoUpdate, version: VERSION, appVersion: APP_VERSION };
       if (conf.repo && new URL(req.url, 'http://x').searchParams.get('check')) {
         try {
-          const r = await fetch(`https://api.github.com/repos/${conf.repo}/commits/${encodeURIComponent(conf.branch || 'main')}`,
-            { headers: { 'User-Agent': 'war-room-hub', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
-          const j = await r.json();
-          if (j.sha) out.latest = { sha: j.sha, date: j.commit && j.commit.committer && j.commit.committer.date, message: j.commit && j.commit.message };
-          else out.error = j.message || 'GitHub said no';
-        } catch (e) { out.error = 'Could not reach GitHub'; }
+          const [c, pk, br] = await Promise.all([
+            gh(`https://api.github.com/repos/${conf.repo}/commits/${encodeURIComponent(branch)}`).then(r => r.json()),
+            fetch(`https://raw.githubusercontent.com/${conf.repo}/${encodeURIComponent(branch)}/hub/package.json`, { signal: AbortSignal.timeout(8000) })
+              .then(r => (r.ok ? r.json() : null)).catch(() => null),
+            gh(`https://api.github.com/repos/${conf.repo}/branches?per_page=50`).then(r => r.json()).catch(() => [])
+          ]);
+          if (c.sha) out.latest = { sha: c.sha, date: c.commit && c.commit.committer && c.commit.committer.date, message: c.commit && c.commit.message, appVersion: pk && pk.version };
+          else out.error = c.message || 'GitHub said no';
+          if (c.sha && !pk) out.error = `The "${branch}" branch has no hub folder yet. Merge the pull request on GitHub, or pick the branch that has it below.`;
+          out.branches = Array.isArray(br) ? br.map(x => x.name) : [];
+        } catch (e) { out.error = 'Could not reach GitHub from the server'; }
       }
       return json(res, 200, out);
     }
     if (method === 'POST' && id === 'run') {
-      if (!supported) return json(res, 400, { error: 'Updates run on the Windows install only' });
+      if (!supported) return json(res, 400, { error: 'Update now works on the Windows install (run install-windows.ps1 first)' });
       // Runs detached: it downloads, copies the new files in, then restarts this server.
       require('child_process').spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Force'],
         { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       return json(res, 200, { ok: true });
+    }
+    if (method === 'GET' && id === 'log') {
+      let log = ''; try { log = fs.readFileSync(path.join(DATA_DIR, 'update.log'), 'utf8').split('\n').slice(-15).join('\n'); } catch (e) { /* none */ }
+      return json(res, 200, { log });
     }
   }
 
@@ -911,7 +1159,7 @@ async function api(req, res, parts) {
   }
   // ---- "Play on…": push a video / YouTube / Twitch / stream to some displays ----
   if (kind === 'cast' && method === 'POST') {
-    const panel = cleanPanel(Object.assign({}, body.panel, { type: 'media' }));
+    const panel = cleanPanel(Object.assign({}, body.panel, { type: body.panel && body.panel.type === 'camera' ? 'camera' : 'media' }));
     const ids = Array.isArray(body.displays) ? body.displays.map(String) : [];
     for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
     return done({ ok: true, sent: ids.length });
@@ -1141,7 +1389,7 @@ async function handler(req, res) {
 
   try {
     if (p === '/') { res.writeHead(302, { Location: '/admin' }); return res.end(); }
-    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, serverNow: Date.now() });
+    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, serverNow: Date.now() });
     if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
     if (/^\/d\/[A-Za-z0-9_-]{1,40}\/?$/.test(p) || p === '/preview') return serveFile(res, 'display.html');
     if (p === '/digital.ttf') return serveFile(res, 'digital.ttf', true);
@@ -1153,7 +1401,29 @@ async function handler(req, res) {
         res.end(buf);
       });
     }
-    if (p === '/favicon.ico') return serveFile(res, 'icon.png', true);
+    if (p === '/favicon.ico') return serveFile(res, 'favicon.ico', true);
+    // Camera frames for the iPads: /cam/<id>.jpg?after=<server ms> waits (up to 5s) for a newer frame
+    let cm;
+    if ((cm = p.match(/^\/cam\/([\w-]+)\.jpg$/))) {
+      const rt = camWatch(cm[1]);
+      if (!rt) { res.writeHead(404); return res.end('No such camera'); }
+      const after = Number(url.searchParams.get('after')) || 0;
+      const reply = () => {
+        if (res.writableEnded) return;
+        if (!rt.frame) { res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); return res.end(rt.error || 'Starting camera…'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': rt.frame.length, 'Cache-Control': 'no-store', 'X-Frame-At': String(rt.frameAt) });
+        res.end(rt.frame);
+      };
+      if (rt.frame && rt.frameAt > after) return reply();
+      const t = setTimeout(() => { rt.waiters = rt.waiters.filter(f => f !== wake); reply(); }, rt.frame ? 5000 : 8000);
+      const wake = () => { clearTimeout(t); reply(); };
+      rt.waiters.push(wake);
+      return;
+    }
+    if ((cm = p.match(/^\/cam\/([\w-]+)\/status$/))) {
+      const rt = cams[cm[1]];
+      return json(res, 200, rt ? { running: rt.running, error: rt.error, fps: rt.fps, frameAt: rt.frameAt } : { running: false });
+    }
     if (p.startsWith('/video/')) {
       let rel; try { rel = decodeURIComponent(p.slice(7)); } catch (e) { rel = ''; }
       const abs = videoPath(rel);

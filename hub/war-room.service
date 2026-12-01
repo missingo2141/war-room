@@ -11,6 +11,7 @@ ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=3
 Environment=PORT=8080
+Environment=WARROOM_SUPERVISED=1
 # Environment=ADMIN_PIN=1234
 DynamicUser=yes
 StateDirectory=war-room

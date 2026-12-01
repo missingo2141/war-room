@@ -30,6 +30,30 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
+## Cameras
+
+The hub server turns each camera into a stream of pictures for the iPads. A camera only runs while a screen or the admin is showing it, and stops 20 seconds after nobody is looking.
+
+| Camera | How it connects | Needs |
+|---|---|---|
+| **Bambu P1P / P1S / A1 / A1 mini** | The printer's own picture feed on port 6000 (about 1–2 pictures a second) | Printer IP + **Access Code** (printer screen → Settings → WLAN/Network) |
+| **Bambu X1 / X1C / X1E / H2D / H2S / P2S** | RTSPS on port 322 | IP + Access Code, **LAN Mode Liveview** switched on, and ffmpeg |
+| **UniFi Protect, snapshots** | Protect Integration API (about 2 pictures a second) | Console address + an **API key** (Protect → Integrations) |
+| **UniFi Protect, live** | The camera's RTSP address (camera → Settings → Advanced → RTSP) | ffmpeg |
+| **Any RTSP camera** | `rtsp://…` | ffmpeg |
+| **MJPEG / snapshot URL** | `http://…` | nothing |
+
+- **Installing ffmpeg:** run `.\install-windows.ps1 -Ffmpeg` once. It downloads ffmpeg into `C:\WarRoom\bin`.
+- **Fixed IP addresses:** give printers and the Protect console DHCP reservations so the addresses stay put.
+- **Secrets stay on the server:** access codes and API keys are stored only on the server and never sent back to the admin page.
+- **Untested on real devices:** the camera code was tested against simulated printers and a simulated Protect console, not real hardware.
+
+## Versions and restarting
+
+- **Version number:** the hub's version is in `package.json`, and changes are listed in `CHANGELOG.md`. The admin shows it next to the title, and each display card shows the version its iPad is running, so you can spot one still on an old page.
+- **⬆ Update** in the top bar lights up green when GitHub has something newer. In Settings → Updates you can pick the branch to update from, run the update, and read the update log.
+- **⟳ Restart server** (Settings → Updates) restarts the hub. The Windows install, Docker and systemd bring it straight back. A server started by hand with `node server.js` would stay stopped, and the button warns you first.
+
 ## Updates from GitHub
 
 Once the `hub` folder is in your GitHub repo, the server can update itself. No git is needed on the server.
@@ -62,6 +86,7 @@ You don't need to do anything else on the iPad. Everything after this is done fr
 | **Layouts** | Screens made of 1–9 panels (listed below), arranged automatically, stacked, side by side or in a 2-column grid, with a live preview. **Restore starter layouts** brings back the built-in ones. |
 | **Wall & screensaver** | Tell it where each iPad hangs (rows × columns, landscape or portrait, gap size). It starts as 2 across × 3 down, with iPads 1–6 numbered left to right, top to bottom. Screensavers then span the whole wall as one picture. Start one now, run it for a minute, or run it automatically every N minutes. |
 | **Videos** | Pick any folder on the server (default `C:\WarRoom\videos`); every MP4/M4V/MOV in it and its subfolders is listed. Press **▶ Play on…** to push a file, a whole folder (playlist, optionally shuffled), a **YouTube** link (video, live stream or playlist), a **Twitch** channel, or a stream URL (MP4 or HLS `.m3u8`) to any iPads. They play until you press **Stop** on the display's card. Or add a **Video / YouTube / Twitch** panel to a layout. |
+| **Cameras** | Bambu Lab printers, UniFi Protect cameras, or any RTSP / MJPEG / snapshot camera (see **Cameras** below). Each card shows a live thumbnail, frame rate, or the reason it isn't working. Show a camera with **▶ Play on…**, or add a **Camera** panel to a layout. |
 | **Photos** | Drop JPEG/PNG pictures into the `photos` folder on the server (`C:\WarRoom\photos` on Windows; subfolders become albums), or upload them here. Uploads are shrunk to 2048 px so old iPads don't run out of memory. HEIC files are skipped (export as JPEG). |
 | **Scenes** | Save which layout every iPad is showing and switch the whole wall in one tap. |
 | **⚠ Send alert** | Put a big flashing message with a sound on any or all iPads ("DINNER", "GAME STARTS"). |

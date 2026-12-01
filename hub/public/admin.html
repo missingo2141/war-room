@@ -5,6 +5,8 @@
 <title>War Room — Control</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="shortcut icon" href="/favicon.ico">
 <style>
   @font-face{ font-family: "digital"; src: url("/digital.ttf") format("truetype"); }
   :root{
@@ -105,16 +107,25 @@
   .lv span{ position:absolute; top:6px; left:8px; font:400 18px "digital", monospace; color:var(--green); text-shadow:0 0 6px #000; }
   .lv:hover{ border-color:rgba(255,255,255,0.35); }
   input[type=range]{ padding:0; accent-color: var(--green); }
+  .ver{ font:600 11px -apple-system, Arial, sans-serif; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 8px; }
+  #hdr-upd.avail{ background:rgba(61,255,138,0.14); border-color:rgba(61,255,138,0.55); color:#b6ffd4; }
+  #hdr-upd.avail::after{ content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-left:6px; box-shadow:0 0 6px var(--green); }
+  pre.log{ background:#05070a; border:1px solid var(--line); border-radius:6px; padding:8px; max-height:220px; overflow:auto; font-size:11px; white-space:pre-wrap; }
+  .camthumb{ position:relative; aspect-ratio:16/9; background:#000; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  .camthumb img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .camthumb img:not([src]){ display:none; }
+  .camthumb span{ position:relative; padding:10px; text-align:center; }
   .chips label{ display:inline-flex; gap:5px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>WAR ROOM</h1>
+  <h1>WAR ROOM</h1><span class="ver" id="hdr-ver" title="Hub version (see CHANGELOG.md)"></span>
   <nav>
     <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
-    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
   </nav>
+  <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
   <button class="small" onclick="sendAlert()">⚠ Send alert</button>
   <div class="clock" id="hdr-clock">--:--:--</div>
@@ -185,6 +196,12 @@
       <div class="row" style="margin-top:10px"><input id="v-q" class="grow" placeholder="Search videos" oninput="renderVideos()"></div>
       <div id="v-list" style="margin-top:6px;max-height:420px;overflow:auto"></div>
     </div>
+  </section>
+
+  <section id="cameras">
+    <h2>Cameras <span class="spacer"></span><button class="small" onclick="editCamera()">+ Add camera</button></h2>
+    <p class="muted" style="margin-top:-6px">Bambu Lab printers, UniFi Protect, or any RTSP / MJPEG / snapshot camera. Show one with <b>▶ Play on…</b>, or add a Camera panel to a layout (four cameras fit a 2-column grid).</p>
+    <div id="cam-list"></div>
   </section>
 
   <section id="wall">
@@ -259,10 +276,16 @@
       <div class="row"><button class="primary" onclick="saveSettings()">Save</button>
         <span class="muted">Displays marked "ignore schedule" are left alone. The home timezone is used for alarms, schedules and panels with no timezone set.</span></div>
     </div>
-    <div class="card" style="max-width:640px;margin-top:12px" id="upd">
+    <div class="card" style="max-width:760px;margin-top:12px" id="upd">
       <h3 style="margin-top:0">Updates</h3>
       <div id="upd-info" class="muted">…</div>
-      <div class="row" style="margin-top:10px"><button onclick="checkUpdate()">Check for updates</button><button class="primary" id="upd-go" onclick="runUpdate()" disabled>Update now</button></div>
+      <div class="row" style="margin-top:10px">
+        <label class="f">Update from branch<select id="upd-branch" onchange="setBranch(this.value)"></select></label>
+        <button onclick="checkUpdate()">Check for updates</button><button class="primary" id="upd-go" onclick="runUpdate()" disabled>Update now</button>
+        <button onclick="showLog()">Show update log</button>
+        <button class="danger" onclick="restartServer()" title="Restart the hub so changes take effect">⟳ Restart server</button>
+      </div>
+      <pre class="log" id="upd-log" style="display:none"></pre>
     </div>
   </section>
 </main>
@@ -612,7 +635,7 @@ function renameTask(lid, iid){
 
 // ---------------- Layouts ----------------
 const TYPE_LABEL = { clock:'Digital clock', analog:'Analog clock', timer:'Game timer', countdown:'Countdown to date', age:'Age / time since',
-  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', media:'Video / YouTube / Twitch', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
+  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', media:'Video / YouTube / Twitch', camera:'Camera', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
 function panelSummary(p){
   switch (p.type) {
     case 'clock': return `🕐 ${p.label} (${p.tz})`;
@@ -626,6 +649,7 @@ function panelSummary(p){
     case 'date': return '📅 Today';
     case 'photos': return '🖼 Photos' + (p.album ? ' · ' + p.album : '');
     case 'media': return '▶ ' + castLabel(p);
+    case 'camera': { const c = S.cameras.find(x => x.id === p.cameraId); return '📷 ' + (c ? c.name : '(no camera)'); }
     case 'progress': return '▰ ' + p.bars.join('/');
     case 'weather': return `☁ ${p.label}`;
     default: return `✉ "${p.text}"`;
@@ -708,6 +732,7 @@ function defaultPanel(type){
     spawn: { type, label:'Spawn', marks:[0,15,30,45], urgentAt:30, color:'orange', sound:'none', flash:false, tz:'' },
     message: { type, text:'STAND BY', color:'amber', blink:false },
     photos: { type, album:'', interval:20, order:'random', fit:'cover', caption:false, color:'white' },
+    camera: { type, cameraId: (S.cameras[0] || {}).id || '', fit:'cover', showLabel:true, fps:4 },
     media: { type, source:'file', file:(VID.files.find(f => f.ok) || {}).path || '', folder:'', youtube:'', channel:'', url:'', loop:true, shuffle:true, muted:false, fit:'cover', showTitle:false }
   }[type];
 }
@@ -747,6 +772,7 @@ function panelShort(p){
     case 'message': return [p.text, 'message'];
     case 'photos': return [p.album || 'Photos', 'slideshow'];
     case 'media': return [castLabel(p), 'video'];
+    case 'camera': { const c = S.cameras.find(x => x.id === p.cameraId); return [c ? c.name : 'Camera', 'camera']; }
     default: return [TYPE_LABEL[p.type] || p.type, ''];
   }
 }
@@ -797,6 +823,9 @@ function renderPanels(){
       case 'spawn': f = `<div class="row">${F.text(i,'label','Label',p.label)}<label class="f">Minute marks<input data-k="marks" data-i="${i}" value="${esc(p.marks.join(', '))}" size="12"></label>${F.color(i,p.color)}</div>
         <div class="row">${F.num(i,'urgentAt','Flash in last (sec)',p.urgentAt)}${F.sound(i,'sound','Sound',p.sound)}${F.check(i,'flash','full-screen flash',p.flash)}</div>`; break;
       case 'media': f = mediaFields(p, 'layout', i); break;
+      case 'camera': f = `<div class="row">${F.select(i,'cameraId','Camera',p.cameraId,S.cameras.map(c=>[c.id,c.name]).concat(S.cameras.length?[]:[['','(add a camera first)']]))}
+        ${F.select(i,'fit','Fit',p.fit,[['cover','Fill the screen'],['contain','Whole picture']])}${F.select(i,'fps','Max frames/sec',String(p.fps||4),[['1','1'],['2','2'],['4','4'],['6','6'],['10','10']])}
+        ${F.check(i,'showLabel','show name',p.showLabel !== false)}</div>`; break;
       case 'photos': f = `<div class="row">${F.select(i,'album','Album',p.album,[['','All photos (main folder)']].concat(Object.keys(PH.albums||{}).filter(a=>a).map(a=>[a,a])))}
         ${F.select(i,'interval','Change every',String(p.interval),[['5','5 sec'],['10','10 sec'],['20','20 sec'],['30','30 sec'],['60','1 min'],['300','5 min'],['900','15 min']])}</div>
         <div class="row">${F.select(i,'order','Order',p.order,[['random','Random'],['name','By file name']])}${F.select(i,'fit','Fit',p.fit,[['cover','Fill the screen (crop)'],['contain','Whole photo (black bars)']])}
@@ -817,7 +846,7 @@ function syncDraft(){
     const p = draft.panels[+el.dataset.i], k = el.dataset.k;
     if (el.type === 'checkbox') p[k] = el.checked;
     else if (k === 'marks') p[k] = el.value.split(/[ ,]+/).filter(Boolean).map(Number);
-    else if (el.type === 'number' || k === 'days') p[k] = +el.value;
+    else if (el.type === 'number' || k === 'days' || k === 'fps') p[k] = +el.value;
     else p[k] = el.value;
   });
   draft.panels.forEach((p, i) => {
@@ -1069,18 +1098,28 @@ function saveSettings(){
 // ---------------- Updates ----------------
 let UPD = null;
 async function checkUpdate(silent){
-  UPD = await api('GET', 'update' + (silent ? '' : '?check=1'));
-  const cur = UPD.current && UPD.current.sha ? `<code>${UPD.current.sha.slice(0,7)}</code> — ${esc(UPD.current.message || '')} (${new Date(UPD.current.date).toLocaleDateString()})` : 'not recorded yet (installed from a zip)';
-  let html = UPD.repo ? `Updates come from <code>github.com/${esc(UPD.repo)}</code> (${esc(UPD.branch)})${UPD.autoUpdate ? ', checked every night at 4:10am' : ''}.<br>Installed: ${cur}` :
-    'Updates are set up by the Windows installer.';
-  if (!UPD.supported) html += '<br>Update now works on the Windows install. Elsewhere, pull the repo and restart the server.';
+  UPD = await api('GET', 'update' + (silent === 'quiet' ? '' : '?check=1'));
+  const v = x => x ? 'v' + x : '';
+  const cur = `<b>${v(UPD.appVersion)}</b>` + (UPD.current && UPD.current.sha ? ` · commit <code>${UPD.current.sha.slice(0,7)}</code> (${new Date(UPD.current.date).toLocaleDateString()})` : '');
+  let html = `Running ${cur}.`;
+  html += UPD.repo ? `<br>Updates come from <code>github.com/${esc(UPD.repo)}</code>, branch <code>${esc(UPD.branch)}</code>${UPD.autoUpdate ? ' — checked every night at 4:10am' : ''}.`
+                   : '<br>Updates are switched on by the Windows installer (<code>install-windows.ps1</code>).';
+  if (UPD.repo && !UPD.supported) html += '<br>Update now only works on the Windows install. Anywhere else, pull the repo and restart the server.';
   if (UPD.error) html += `<br><b style="color:#ff8a82">${esc(UPD.error)}</b>`;
-  const newer = UPD.latest && (!UPD.current || UPD.latest.sha !== UPD.current.sha);
-  if (UPD.latest) html += `<br>Latest on GitHub: <code>${UPD.latest.sha.slice(0,7)}</code> — ${esc((UPD.latest.message || '').split('\n')[0])} ` +
-    (newer ? '<b style="color:#3dff8a">· update available</b>' : '· you are up to date');
+  const newer = UPD.latest && !UPD.error && (!UPD.current || UPD.latest.sha !== UPD.current.sha);
+  if (UPD.latest) html += `<br>On GitHub: <b>${v(UPD.latest.appVersion) || '?'}</b> · <code>${UPD.latest.sha.slice(0,7)}</code> — ${esc((UPD.latest.message || '').split('\n')[0])} ` +
+    (UPD.error ? '' : newer ? '<b style="color:#3dff8a">· update available</b>' : '· you are up to date');
   $('#upd-info').innerHTML = html;
-  $('#upd-go').disabled = !(UPD.supported && UPD.latest);
+  $('#upd-go').disabled = !(UPD.supported && UPD.latest && !UPD.error);
+  const br = [...new Set([UPD.branch].concat(UPD.branches || []))].filter(Boolean);
+  $('#upd-branch').innerHTML = br.map(b => `<option ${b === UPD.branch ? 'selected' : ''}>${esc(b)}</option>`).join('');
+  $('#upd-branch').disabled = !UPD.repo;
+  $('#hdr-upd').classList.toggle('avail', !!newer);
+  $('#hdr-upd').title = newer ? 'Update available: ' + (v(UPD.latest.appVersion) || UPD.latest.sha.slice(0,7)) : 'Check for updates';
 }
+function showUpdates(){ $('#upd').scrollIntoView({ behavior: 'smooth', block: 'center' }); checkUpdate(); }
+async function setBranch(b){ await api('PUT', 'update', { branch: b }); toast('Updates now come from ' + b); checkUpdate(); }
+async function showLog(){ const r = await api('GET', 'update/log'); const el = $('#upd-log'); el.style.display = ''; el.textContent = r.log || '(no updates have run yet)'; }
 async function runUpdate(){
   if (!confirm('Download the latest version from GitHub and restart the server? The iPads reload by themselves.')) return;
   const before = S.version;
@@ -1089,7 +1128,7 @@ async function runUpdate(){
     await new Promise(r => setTimeout(r, 2000));
     try { const p = await fetch('/ping').then(r => r.json()); if (p.version !== before) { toast('Updated — reloading'); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
   }
-  toast('No new version came up — check data\\update.log on the server');
+  toast('No new version came up — see the update log'); showLog();
 }
 
 // ---------------- Live wall (previews of every screen) ----------------
@@ -1170,7 +1209,7 @@ async function saveVideoDir(){
 }
 
 // ---------------- Play on… (push media to displays) ----------------
-const SRC_LABEL = { file: 'Video file', folder: 'Video folder (playlist)', youtube: 'YouTube', twitch: 'Twitch channel', url: 'Stream URL (MP4 or HLS .m3u8)' };
+const SRC_LABEL = { camera: 'Camera', file: 'Video file', folder: 'Video folder (playlist)', youtube: 'YouTube', twitch: 'Twitch channel', url: 'Stream URL (MP4 or HLS .m3u8)' };
 function mediaFields(p, prefix, i){
   // shared by "Play on…" and the layout editor; prefix 'pl' (dialog) or data-k/data-i (layout)
   const k = (key, extra='') => prefix === 'pl' ? `id="pl-${key}" ${extra}` : `data-k="${key}" data-i="${i}" ${extra}`;
@@ -1178,12 +1217,13 @@ function mediaFields(p, prefix, i){
   return `<div class="row"><label class="f">Source<select ${k('source')} onchange="${prefix === 'pl' ? 'plSync()' : 'syncDraft();renderPanels()'}">
       ${Object.entries(SRC_LABEL).map(([v, t]) => `<option value="${v}" ${v===p.source?'selected':''}>${t}</option>`).join('')}</select></label></div>
     <div class="row">${
+      p.source === 'camera' ? `<label class="f grow">Camera<select ${k('cameraId')}>${S.cameras.map(c => `<option value="${esc(c.id)}" ${c.id===p.cameraId?'selected':''}>${esc(c.name)}</option>`).join('') || '<option value="">(add a camera in the Cameras section)</option>'}</select></label>` :
       p.source === 'file' ? `<label class="f grow">Video<select ${k('file')}>${playable.map(f => `<option value="${esc(f.path)}" ${f.path===p.file?'selected':''}>${esc(f.path)}</option>`).join('') || '<option value="">(no videos found)</option>'}</select></label>` :
       p.source === 'folder' ? `<label class="f grow">Folder<select ${k('folder')}>${VID.folders.map(f => `<option value="${esc(f)}" ${f===p.folder?'selected':''}>${f ? esc(f) : 'All videos'}</option>`).join('')}</select></label>` :
       p.source === 'youtube' ? `<label class="f grow">YouTube link (video, live stream or playlist)<input ${k('youtube')} value="${esc(p.youtube || '')}" placeholder="https://www.youtube.com/watch?v=…"></label>` :
       p.source === 'twitch' ? `<label class="f grow">Twitch channel<input ${k('channel')} value="${esc(p.channel || '')}" placeholder="e.g. twitchpresents"></label>` :
       `<label class="f grow">Stream address<input ${k('url')} value="${esc(p.url || '')}" placeholder="http://…/stream.m3u8 or …/video.mp4"></label>`}</div>
-    <div class="row">
+    <div class="row" style="${p.source === 'camera' ? 'display:none' : ''}">
       ${['file','url','youtube'].includes(p.source) ? `<label class="row muted"><input type="checkbox" ${k('loop', p.loop !== false ? 'checked' : '')}> loop</label>` : ''}
       ${p.source === 'folder' ? `<label class="row muted"><input type="checkbox" ${k('shuffle', p.shuffle ? 'checked' : '')}> shuffle</label>` : ''}
       <label class="row muted"><input type="checkbox" ${k('muted', p.muted ? 'checked' : '')}> no sound</label>
@@ -1201,7 +1241,7 @@ function playOn(displayIds, preset){
   $('#dlg').showModal();
 }
 function plRead(){
-  ['source','file','folder','youtube','channel','url','fit'].forEach(k => { const el = $('#pl-' + k); if (el) PL[k] = el.value; });
+  ['source','file','folder','youtube','channel','url','fit','cameraId'].forEach(k => { const el = $('#pl-' + k); if (el) PL[k] = el.value; });
   ['loop','shuffle','muted','showTitle'].forEach(k => { const el = $('#pl-' + k); if (el) PL[k] = el.checked; });
   const chips = document.querySelectorAll('#pl-disp input'); if (chips.length) PL.displays = [...chips].filter(c => c.checked).map(c => c.value);
 }
@@ -1217,12 +1257,129 @@ function drawPlayOn(){
 async function sendPlayOn(){
   plRead();
   if (!PL.displays.length) return toast('Tick at least one display');
-  const { displays, ...panel } = PL;
+  const { displays, ...rest } = PL;
+  const panel = rest.source === 'camera' ? { type: 'camera', cameraId: rest.cameraId, fit: 'cover', showLabel: true, fps: 4 } : rest;
   await act('POST', 'cast', { displays, panel }, 'Playing on ' + displays.length + ' display' + (displays.length > 1 ? 's' : ''));
   $('#dlg').close();
 }
-const castLabel = c => c.source === 'youtube' ? (c.listId ? 'YouTube playlist' : 'YouTube') : c.source === 'twitch' ? 'Twitch · ' + c.channel
+const castLabel = c => c.type === 'camera' ? '📷 ' + ((S.cameras.find(x => x.id === c.cameraId) || {}).name || 'camera') : c.source === 'youtube' ? (c.listId ? 'YouTube playlist' : 'YouTube') : c.source === 'twitch' ? 'Twitch · ' + c.channel
   : c.source === 'folder' ? 'Videos · ' + (c.folder || 'all') : c.source === 'url' ? 'Stream' : (c.file || '').split('/').pop();
+
+// ---------------- Cameras ----------------
+const CAM_TYPES = { bambu: 'Bambu Lab printer', unifi: 'UniFi Protect camera', rtsp: 'RTSP camera (rtsp:// address)', mjpeg: 'MJPEG stream (http://)', snapshot: 'Snapshot picture URL (http://…jpg)' };
+const needsFfmpeg = c => (c.type === 'bambu' && c.model === 'x1') || (c.type === 'unifi' && c.mode === 'rtsp') || c.type === 'rtsp';
+function camSummary(c){
+  if (c.type === 'bambu') return `Bambu ${c.model === 'x1' ? 'X1 / H2 series' : 'P1 / A1 series'} · ${esc(c.host)}`;
+  if (c.type === 'unifi') return `UniFi Protect · ${esc(c.host)} · ${c.mode === 'rtsp' ? 'RTSP' : 'snapshots'}`;
+  return `${CAM_TYPES[c.type]} · ${esc(c.url)}`;
+}
+function renderCameras(){
+  const warn = !S.ffmpeg && S.cameras.some(needsFfmpeg)
+    ? '<p style="color:#ffd27a">Some of these cameras need <b>ffmpeg</b> on the server. Run <code>.\\install-windows.ps1 -Ffmpeg</code> once on the server.</p>' : '';
+  $('#cam-list').innerHTML = warn + (S.cameras.length ? `<div class="grid">${S.cameras.map(c => `
+    <div class="card" data-cam="${esc(c.id)}">
+      <div class="camthumb"><img alt="" data-camimg="${esc(c.id)}"><span class="muted" data-camerr></span></div>
+      <div class="row" style="margin-top:8px"><strong class="grow">${esc(c.name)}</strong><span class="muted" data-camfps></span></div>
+      <div class="muted">${camSummary(c)}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="small go" onclick='playOn(null, ${JSON.stringify({ source: 'camera', cameraId: c.id })})'>▶ Play on…</button>
+        <button class="small" onclick="editCamera('${esc(c.id)}')">Edit</button>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Delete this camera?'))act('DELETE','cameras/${esc(c.id)}')">✕</button>
+      </div>
+    </div>`).join('')}</div>` : '<p class="muted">No cameras yet.</p>');
+  camThumbs();
+}
+// Admin thumbnails refresh every 3 seconds while this page is open
+let camThumbTimer = null;
+function camThumbs(){
+  clearTimeout(camThumbTimer);
+  document.querySelectorAll('[data-camimg]').forEach(img => {
+    const id = img.dataset.camimg, probe = new Image();
+    probe.onload = () => { img.src = probe.src; img.parentNode.querySelector('[data-camerr]').textContent = ''; };
+    probe.onerror = async () => {
+      const st = await fetch('/cam/' + encodeURIComponent(id) + '/status').then(r => r.json()).catch(() => ({}));
+      img.removeAttribute('src');
+      img.parentNode.querySelector('[data-camerr]').textContent = st.error || 'Waiting for the camera…';
+    };
+    probe.src = '/cam/' + encodeURIComponent(id) + '.jpg?t=' + Date.now();
+  });
+  S.cameras.forEach(c => { const el = document.querySelector(`[data-cam="${CSS.escape(c.id)}"] [data-camfps]`); if (el && c.live && c.live.running) el.textContent = (c.live.fps || 0) + ' fps'; });
+  if (document.querySelector('[data-camimg]')) camThumbTimer = setTimeout(camThumbs, 3000);
+}
+let CAMD = null;
+function editCamera(id){
+  const c = id ? S.cameras.find(x => x.id === id) : { name: '', type: 'bambu', model: 'p1', host: '', fps: 4, mode: 'snapshot', url: '', cameraId: '' };
+  CAMD = Object.assign({}, c, { _id: id || null, _unifi: [] });
+  drawCamera();
+  $('#dlg').showModal();
+}
+function camRead(){
+  ['name','type','model','host','accessCode','apiKey','cameraId','mode','url','fps'].forEach(k => { const el = $('#cm-' + k); if (el) CAMD[k] = el.value; });
+}
+function camSync(){ camRead(); drawCamera(); }
+function drawCamera(){
+  const c = CAMD, secret = (label, k, help) => `<label class="f grow">${label}<input id="cm-${k}" type="password" autocomplete="off" value="${esc(c[k] || '')}" placeholder="${c.hasSecret ? 'saved — leave blank to keep' : ''}"></label>${help ? `<div class="muted" style="width:100%">${help}</div>` : ''}`;
+  let f = '';
+  if (c.type === 'bambu') f = `
+    <div class="row"><label class="f">Printer<select id="cm-model" onchange="camSync()">
+        <option value="p1" ${c.model !== 'x1' ? 'selected' : ''}>P1P / P1S / A1 / A1 mini</option>
+        <option value="x1" ${c.model === 'x1' ? 'selected' : ''}>X1 / X1C / X1E / H2D / H2S / P2S</option></select></label>
+      <label class="f grow">Printer IP address<input id="cm-host" value="${esc(c.host || '')}" placeholder="192.168.1.50"></label></div>
+    <div class="row">${secret('Access code', 'accessCode', "On the printer's screen: Settings → WLAN / Network → <b>Access Code</b>.")}</div>
+    <p class="muted">${c.model === 'x1' ? 'X1 / H2: switch on <b>LAN Mode Liveview</b> on the printer. Needs ffmpeg on the server (<code>install-windows.ps1 -Ffmpeg</code>).' : 'P1 / A1: built in, nothing to install. These cameras send about one picture a second.'}
+      Give the printer a fixed IP (DHCP reservation) so this keeps working.</p>`;
+  else if (c.type === 'unifi') f = `
+    <div class="row"><label class="f grow">Console address<input id="cm-host" value="${esc(c.host || '')}" placeholder="192.168.1.1"></label></div>
+    <div class="row">${secret('API key', 'apiKey', 'Create one in UniFi Protect → <b>Integrations</b> (https://&lt;console&gt;/protect/integrations/).')}</div>
+    <div class="row"><button class="small" onclick="findUnifi()">Find cameras</button>
+      <label class="f grow">Camera<select id="cm-cameraId">${(c._unifi.length ? c._unifi : c.cameraId ? [{ id: c.cameraId, name: c.name || c.cameraId }] : [])
+        .map(u => `<option value="${esc(u.id)}" ${u.id === c.cameraId ? 'selected' : ''}>${esc(u.name)}${u.state && u.state !== 'CONNECTED' ? ' (' + esc(u.state) + ')' : ''}</option>`).join('') || '<option value="">— press Find cameras —</option>'}</select></label></div>
+    <div class="row"><label class="f">Picture<select id="cm-mode" onchange="camSync()">
+        <option value="snapshot" ${c.mode !== 'rtsp' ? 'selected' : ''}>Snapshots (about 2 a second, nothing to install)</option>
+        <option value="rtsp" ${c.mode === 'rtsp' ? 'selected' : ''}>Live RTSP stream (smoother, needs ffmpeg)</option></select></label></div>
+    ${c.mode === 'rtsp' ? `<div class="row"><label class="f grow">RTSP address<input id="cm-url" value="${esc(c.url || '')}" placeholder="rtsps://192.168.1.1:7441/…"></label>
+      <div class="muted" style="width:100%">In Protect: the camera → Settings → Advanced → <b>RTSP</b>, turn on a quality and copy its address.</div></div>` : ''}`;
+  else f = `<div class="row"><label class="f grow">Address<input id="cm-url" value="${esc(c.url || '')}" placeholder="${c.type === 'rtsp' ? 'rtsp://user:pass@192.168.1.20:554/stream1' : c.type === 'mjpeg' ? 'http://192.168.1.20/video.mjpg' : 'http://192.168.1.20/snapshot.jpg'}"></label></div>
+    ${c.type === 'rtsp' ? '<p class="muted">Needs ffmpeg on the server (<code>install-windows.ps1 -Ffmpeg</code>).</p>' : ''}`;
+  $('#dlg').innerHTML = `<h2>${c._id ? 'Edit camera' : 'Add a camera'} <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <div class="row"><label class="f grow">Name<input id="cm-name" value="${esc(c.name || '')}" placeholder="e.g. P1S workshop"></label>
+      <label class="f">Type<select id="cm-type" onchange="camSync()">${Object.entries(CAM_TYPES).map(([v, t]) => `<option value="${v}" ${v === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="f">Max frames/sec<select id="cm-fps">${[1,2,4,6,10].map(n => `<option ${+c.fps === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    ${f}
+    ${needsFfmpeg(c) && !S.ffmpeg ? '<p style="color:#ffd27a"><b>ffmpeg isn\'t installed on the server yet</b> — this camera won\'t show until you run <code>.\\install-windows.ps1 -Ffmpeg</code>.</p>' : ''}
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="saveCamera()">Save</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+}
+async function findUnifi(){
+  camRead();
+  const r = await api('POST', 'cameras/unifi-list', { host: CAMD.host, apiKey: CAMD.apiKey, cameraRef: CAMD._id });
+  if (r.error) return toast(r.error);
+  CAMD._unifi = r.cameras;
+  if (!CAMD.cameraId && r.cameras[0]) CAMD.cameraId = r.cameras[0].id;
+  drawCamera(); toast(`Found ${r.cameras.length} camera${r.cameras.length === 1 ? '' : 's'}`);
+}
+async function saveCamera(){
+  camRead();
+  const c = CAMD;
+  if (c.type === 'unifi' && !c.name) { const u = c._unifi.find(x => x.id === c.cameraId); if (u) c.name = u.name; }
+  const { _id, _unifi, live, hasSecret, id, ...body } = c;
+  if (_id) await act('PUT', 'cameras/' + _id, body, 'Camera saved'); else await act('POST', 'cameras', body, 'Camera added');
+  $('#dlg').close();
+}
+
+// ---------------- Restart the server ----------------
+async function restartServer(){
+  if (!confirm(S.supervised ? 'Restart the server now? It is back in a few seconds; the iPads reconnect on their own.'
+      : 'This server was started by hand, so after it stops it will NOT start again by itself. Restart anyway?')) return;
+  await api('POST', 'restart').catch(() => {});
+  toast('Restarting…');
+  await new Promise(r => setTimeout(r, 1500));
+  for (let i = 0; i < 40; i++) {
+    try { const p = await fetch('/ping', { cache: 'no-store' }).then(r => r.json()); if (p.ok) { toast('Server is back — v' + p.appVersion); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  toast('The server has not come back yet — check it on the Windows machine');
+}
 
 // ---------------- Live bits ----------------
 function renderStatus(){
@@ -1236,7 +1393,9 @@ function renderStatus(){
       (d.info && d.info.ua ? ' · ' + deviceName(d.info.ua) : '') + (d.info && d.info.ip ? ' · ' + d.info.ip.replace('::ffff:','') : '') +
       (inWall ? ` · wall ${inWall[0]+1},${inWall[1]+1}` : '');
     const sh = card.querySelector('[data-showing]'); if (sh) sh.textContent = 'now: ' + layoutName(S.showing[d.id]);
-    card.querySelector('[data-sound]').innerHTML = soundBadge(d);
+    const st = S.soundStatus[d.id], dv = st && st.v;
+    card.querySelector('[data-sound]').innerHTML = soundBadge(d) + (S.online[d.id] && dv ? (dv === S.appVersion
+      ? `<span class="ver">v${esc(dv)}</span>` : `<span class="ver" style="color:#ffd27a;border-color:rgba(255,176,0,0.4)" title="This iPad is still on an older page; it reloads itself, or press Reload">v${esc(dv)} · old page</span>`) : '');
   });
   S.timers.forEach(t => {
     const card = document.querySelector(`[data-timer="${CSS.escape(t.id)}"]`); if (!card) return;
@@ -1246,7 +1405,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ renderLive(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; renderLive(); renderCameras(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;
@@ -1262,11 +1421,12 @@ setInterval(() => {
 }, 200);
 
 $('#url-hint').textContent = location.origin + '/d/1';
+setInterval(() => checkUpdate().catch(() => {}), 30 * 60000);
 load(true);
 loadPhotos().then(() => renderWall()).catch(() => {});
-checkUpdate(true).catch(() => {});
+checkUpdate().catch(() => {});
 loadVideos().catch(() => {});
-setInterval(() => { if (!$('#dlg').open && !document.activeElement.matches('input,select,textarea')) load(); }, 3000);
+setInterval(() => { if (!$('#dlg').open && !document.activeElement.matches('input,select,textarea')) load().catch(() => {}); }, 3000); // quiet while the server restarts
 </script>
 </body>
 </html>

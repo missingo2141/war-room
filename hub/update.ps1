@@ -49,7 +49,7 @@ try {
   if (-not (Test-Path (Join-Path $src 'public\display.js'))) { throw 'Downloaded copy looks incomplete; not updating.' }
 
   # 3. Copy code only (never data\, photos\, start.cmd or update.json)
-  foreach ($f in 'server.js', 'package.json', 'README.md', 'update.ps1', 'install-windows.ps1', 'install.cmd') {
+  foreach ($f in 'server.js', 'package.json', 'README.md', 'CHANGELOG.md', 'update.ps1', 'install-windows.ps1', 'install.cmd') {
     $p = Join-Path $src $f
     if (Test-Path $p) { Copy-Item $p $Here -Force }
   }
