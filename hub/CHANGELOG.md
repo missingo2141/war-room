@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.5.3 — 2026-12-01
+- **Update now** works on the Windows install: the button now asks Task Scheduler to run the update (a `WarRoomHub-UpdateNow` task), because Windows could block the hub from starting it directly. Every click is written to the update log.
+
 ## 1.5.2 — 2026-12-01
 - Cameras: X2D (and H2C) listed with the RTSPS printers; Bambu RTSPS errors now say what to change on the printer (LAN Mode Liveview, LAN Only + Developer Mode, access code, IP).
 

@@ -1060,9 +1060,23 @@ async function api(req, res, parts) {
     }
     if (method === 'POST' && id === 'run') {
       if (!supported) return json(res, 400, { error: 'Update now works on the Windows install (run install-windows.ps1 first)' });
-      // Runs detached: it downloads, copies the new files in, then restarts this server.
-      require('child_process').spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Force'],
-        { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      const logFile = path.join(DATA_DIR, 'update.log');
+      const log = m => { try { fs.appendFileSync(logFile, `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ${m}\r\n`); } catch (e) { /* ignore */ } };
+      log('Update requested from the admin');
+      // Ask Task Scheduler to run it (update.ps1 registers the "WarRoomHub-UpdateNow" task).
+      // Starting it directly from this process can be blocked, because we run inside a
+      // scheduled task ourselves.
+      const cp = require('child_process');
+      cp.execFile('schtasks.exe', ['/Run', '/TN', 'WarRoomHub-UpdateNow'], { windowsHide: true }, (err, out, errOut) => {
+        if (!err) { log('Started the WarRoomHub-UpdateNow task'); return; }
+        log('Task not available (' + String(errOut || err.message).trim().slice(0, 120) + '); starting update.ps1 directly');
+        try {
+          const child = cp.spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Force'],
+            { detached: true, stdio: 'ignore', windowsHide: true });
+          child.on('error', e => log('Could not start the update: ' + e.message));
+          child.unref();
+        } catch (e) { log('Could not start the update: ' + e.message); }
+      });
       return json(res, 200, { ok: true });
     }
     if (method === 'GET' && id === 'log') {
