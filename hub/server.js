@@ -556,7 +556,15 @@ function camOpen(cam, rt) {
   const fps = Math.max(1, Math.min(10, cam.fps || 4));
   switch (cam.type) {
     case 'bambu':
-      if (cam.model === 'x1') return ffmpegSource(`rtsps://bblp:${encodeURIComponent(cam.accessCode || '')}@${cam.host}:322/streaming/live/1`, fps, onFrame, onErr, () => camEnded(cam, rt));
+      if (cam.model === 'x1') {
+        // X1 / H2 / X2 / P2S: RTSPS on port 322. Turn ffmpeg's errors into what to change on the printer.
+        const hint = m => /refused/i.test(m) ? 'Nothing answering on port 322 — on the printer turn on LAN Mode Liveview (newer firmware: LAN Only mode + Developer Mode)'
+          : /401|unauthori[sz]ed|authentication/i.test(m) ? 'The printer rejected the access code — re-check it on the printer (it can change when you switch modes)'
+          : /timed out|no route|unreachable/i.test(m) ? 'Printer not reachable at ' + cam.host + ' — check the IP address'
+          : /reset|end of file|invalid data|error number -10054|i\/o error/i.test(m) ? 'The printer closed the stream — newer firmware needs LAN Only mode + Developer Mode switched on'
+          : m;
+        return ffmpegSource(`rtsps://bblp:${encodeURIComponent(cam.accessCode || '')}@${cam.host}:322/streaming/live/1`, fps, onFrame, m => onErr(hint(m)), () => camEnded(cam, rt));
+      }
       return bambuSource(cam, onFrame, onErr, () => camEnded(cam, rt));
     case 'unifi':
       if (cam.mode === 'rtsp') return ffmpegSource(cam.url, fps, onFrame, onErr, () => camEnded(cam, rt));
