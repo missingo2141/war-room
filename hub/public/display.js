@@ -967,8 +967,9 @@
       setTxt(o.label, p.cameraName || ''); o.label.style.display = p.showLabel !== false && p.cameraName ? '' : 'none';
       o.gen = buildGen; o.after = 0; o.fails = 0;
       if (!p.cameraId) { setTxt(o.msg, 'CHOOSE A CAMERA IN THE ADMIN'); return; }
-      setTxt(o.msg, 'CONNECTING…');
-      camNext(o);
+      setTxt(o.msg, 'CONNECTING\u2026');
+      // Smooth video (HLS) where the camera offers it and this browser plays HLS (iPads do)
+      if (p.cameraVideo && !MIRROR && canHls()) camVideo(o); else camNext(o);
     },
     render: function () { return false; },
     fit: function (o) {
@@ -977,6 +978,31 @@
       o.msg.style.fontSize = Math.max(11, Math.min(w * 0.028, 26)) + 'px';
     }
   };
+  function canHls() { try { return !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl'); } catch (e) { return false; } }
+  function camVideo(o) {
+    var p = o.cfg, v = document.createElement('video'), lastT = -1, stuck = 0;
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.setAttribute('autoplay', '');
+    v.muted = true; v.className = 'cam-img'; v.style.objectFit = p.fit === 'contain' ? 'contain' : 'cover';
+    var start = function () { v.src = '/hls/' + encodeURIComponent(p.cameraId) + '/index.m3u8?t=' + Date.now(); tryPlay(v, function () {}, function () {}); };
+    v.addEventListener('playing', function () { o.msg.style.display = 'none'; }, false);
+    v.addEventListener('error', function () {
+      if (o.gen !== buildGen) return;
+      xhr('GET', '/cam/' + encodeURIComponent(p.cameraId) + '/status', function (txt) {
+        var st = {}; try { st = JSON.parse(txt); } catch (e) { /* ignore */ }
+        setTxt(o.msg, (st.error || 'CAMERA VIDEO STOPPED \u2014 RECONNECTING').toUpperCase()); o.msg.style.display = '';
+      }, function () {});
+      setTimeout(function () { if (o.gen === buildGen) start(); }, 4000);
+    }, false);
+    o.slot.appendChild(v);
+    start();
+    // Watchdog: if the picture freezes for 12s (camera restarted, Wi-Fi blip), reconnect
+    var dog = setInterval(function () {
+      if (o.gen !== buildGen) { clearInterval(dog); v.removeAttribute('src'); try { v.load(); } catch (e) { /* ignore */ } return; }
+      if (hasClass(body, 'sleeping') || hasClass(body, 'saving')) { v.pause(); stuck = 0; return; }
+      if (v.paused) tryPlay(v, function () {}, function () {});
+      if (v.currentTime === lastT) { if (++stuck >= 6) { stuck = 0; start(); } } else { stuck = 0; lastT = v.currentTime; }
+    }, 2000);
+  }
   function camNext(o) {
     if (o.gen !== buildGen) return; // the layout changed; this panel is gone
     var hidden = hasClass(body, 'sleeping') || hasClass(body, 'saving');

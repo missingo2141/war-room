@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.6.0 — 2026-12-01
+- **Smooth camera video:** RTSP cameras (Bambu X1/X2/H2/P2S, UniFi RTSP, any RTSP) now play on the iPads at the camera's full frame rate. The server repackages the camera's own H.264 as HLS, without re-encoding, so it's light on the server; the video is 2–4 seconds behind. Thumbnails come from the same single camera connection, because Bambu printers allow only one local stream. A "re-encode" option is there for cameras whose picture stays black.
+- The picture mode now goes up to 15 pictures a second. Clearer hints when a Bambu stream is closed (another app using it, or firmware).
+
 ## 1.5.3 — 2026-12-01
 - **Update now** works on the Windows install: the button now asks Task Scheduler to run the update (a `WarRoomHub-UpdateNow` task), because Windows could block the hub from starting it directly. Every click is written to the update log.
 
