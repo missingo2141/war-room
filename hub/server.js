@@ -1,0 +1,1520 @@
+#!/usr/bin/env node
+// ---------------------------------------------------------------
+// War Room Hub — one server, many wall iPads.
+//
+// Zero dependencies: only Node's built-in modules (Node 18+).
+//
+// iPads open  http://<server>:8080/d/<id>   (e.g. /d/1 ... /d/6)
+// You open    http://<server>:8080/admin    to change what they show.
+//
+// Displays hold a Server-Sent Events connection open. Every change
+// you make in the admin is pushed to them instantly; a heartbeat
+// every 15s lets them notice a dead connection and reconnect.
+// ---------------------------------------------------------------
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = parseInt(process.env.PORT || '8080', 10);
+const HOST = process.env.HOST || '0.0.0.0';
+const ADMIN_PIN = process.env.ADMIN_PIN || '';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const STATE_FILE = path.join(DATA_DIR, 'state.json');
+// Drop pictures here (subfolders = albums). Default: a "photos" folder next to "data".
+const PHOTOS_DIR = path.resolve(process.env.PHOTOS_DIR || path.join(DATA_DIR, '..', 'photos'));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const HEARTBEAT_MS = 15000;
+const SCHEMA = 3; // panel migrations below take it to 4
+
+// ---------- Version: hash of the display files ----------
+function computeVersion() {
+  const h = crypto.createHash('sha1');
+  for (const f of ['display.html', 'display.js', 'display.css']) {
+    try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch (e) { /* ignore */ }
+  }
+  return h.digest('hex').slice(0, 10);
+}
+const VERSION = computeVersion();
+// The human version number (package.json); bump it for every release, see CHANGELOG.md
+let APP_VERSION = '0.0.0';
+// Set by the Windows start script, the Docker image and the systemd unit: something restarts us if we exit
+const SUPERVISED = !!process.env.WARROOM_SUPERVISED || (process.platform === 'win32' && fs.existsSync(path.join(__dirname, 'start.cmd')));
+try { APP_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version; } catch (e) { /* ignore */ }
+
+// ---------- Starter layouts ----------
+const clockP = (label, tz, extra) => Object.assign({ type: 'clock', label, tz, color: 'red', showSeconds: true, dateFormat: 'daydate', dateLarge: false, hour12: false, chime: 'none' }, extra || {});
+function presetLayouts() {
+  const nextYear = new Date().getFullYear() + 1;
+  return [
+    { id: 'single', name: 'Single clock', direction: 'auto', panels: [clockP('Sydney', 'Australia/Sydney')] },
+    { id: 'double', name: 'Double clock', direction: 'auto', panels: [clockP('Sydney', 'Australia/Sydney'), clockP('London', 'Europe/London')] },
+    { id: 'world', name: 'Triple clock', direction: 'auto', panels: [clockP('Sydney', 'Australia/Sydney'), clockP('London', 'Europe/London'), clockP('New York', 'America/New_York')] },
+    { id: 'zulu', name: 'Zulu + Epoch', direction: 'auto', panels: [clockP('Zulu', 'UTC', { color: 'green', dateFormat: 'none' }), clockP('Epoch', 'EPOCH', { color: 'green', dateFormat: 'none' })] },
+    { id: 'analog', name: 'Analog clock', direction: 'auto', panels: [{ type: 'analog', label: 'Sydney', tz: 'Australia/Sydney', color: 'red', showSeconds: true }] },
+    { id: 'analog-trio', name: 'Analog trio', direction: 'row', panels: [
+      { type: 'analog', label: 'Sydney', tz: 'Australia/Sydney', color: 'red', showSeconds: true },
+      { type: 'analog', label: 'London', tz: 'Europe/London', color: 'red', showSeconds: true },
+      { type: 'analog', label: 'New York', tz: 'America/New_York', color: 'red', showSeconds: true }] },
+    { id: 'today', name: 'Today', direction: 'auto', panels: [{ type: 'date', tz: '', color: 'red', showCalendar: true }] },
+    { id: 'progress', name: 'Day / week / year progress', direction: 'auto', panels: [{ type: 'progress', tz: '', color: 'amber', bars: ['day', 'week', 'month', 'year'] }] },
+    { id: 'new-year', name: 'Countdown to New Year', direction: 'auto', panels: [{ type: 'countdown', label: 'New Year ' + nextYear, target: nextYear + '-01-01T00:00', tz: '', format: 'auto', color: 'green', sound: 'chime', flash: true }] },
+    { id: 'age', name: 'Age', direction: 'auto', panels: [{ type: 'age', label: 'Age', birth: '1990-01-01T00:00', tz: '', format: 'ymd', color: 'amber' }] },
+    { id: 'alarm-clock', name: 'Alarm clock', direction: 'auto', panels: [{ type: 'alarm', alarmId: '', color: 'red', showSeconds: false }] },
+    { id: 'todo', name: 'To-do list', direction: 'auto', panels: [{ type: 'tasks', listId: 'todo', color: 'amber', showDone: true }] },
+    { id: 'weather', name: 'Weather', direction: 'auto', panels: [{ type: 'weather', label: 'Sydney', lat: -33.87, lon: 151.21, units: 'C', color: 'auto', showHiLo: true, showCondition: true, showDetails: true, showForecast: true, days: 3 }] },
+    { id: 'dashboard', name: 'Dashboard', direction: 'grid', panels: [
+      clockP('Sydney', 'Australia/Sydney'), { type: 'date', tz: '', color: 'red', showCalendar: false },
+      { type: 'weather', label: 'Sydney', lat: -33.87, lon: 151.21, units: 'C', color: 'auto', showHiLo: true, showCondition: true, showDetails: false, showForecast: false, days: 3 }, { type: 'tasks', listId: 'todo', color: 'amber', showDone: false }] },
+    { id: 'photos', name: 'Photo slideshow', direction: 'auto', panels: [{ type: 'photos', album: '', interval: 20, order: 'random', fit: 'cover', caption: false, color: 'white' }] },
+    { id: 'game', name: 'Game timer', direction: 'auto', panels: [{ type: 'timer', timerId: 'game' }] },
+    { id: 'droid', name: 'Droid Tycoon spawns', direction: 'auto', panels: [
+      { type: 'spawn', label: 'Beskar', marks: [0, 15, 30, 45], urgentAt: 30, color: 'white', sound: 'none', tz: '' },
+      { type: 'spawn', label: 'Galactic', marks: [45], urgentAt: 30, color: 'blue', sound: 'none', tz: '' },
+      { type: 'spawn', label: 'Mythic', marks: [55], urgentAt: 30, color: 'orange', sound: 'none', tz: '' }] }
+  ];
+}
+
+function defaultState() {
+  return {
+    schema: SCHEMA,
+    settings: {
+      timezone: 'Australia/Sydney',
+      schedule: { enabled: false, sleepAt: '23:00', wakeAt: '07:00' }
+    },
+    layouts: presetLayouts(),
+    timers: [
+      { id: 'game', name: 'Game', mode: 'countdown', duration: 600, running: false, startedAt: 0, accumulated: 0, urgentAt: 30, color: 'red', sound: 'klaxon', flash: true, alertScope: 'showing' }
+    ],
+    alarms: [
+      { id: 'wake', label: 'Wake up', time: '07:00', days: [1, 2, 3, 4, 5], enabled: false, sound: 'bell', color: 'amber', duration: 300, displays: [], snoozeUntil: 0 }
+    ],
+    lists: [
+      { id: 'todo', name: 'To do', items: [
+        { id: 'a1', text: 'Mount the iPads', done: true },
+        { id: 'a2', text: 'Set Guided Access on each iPad', done: false },
+        { id: 'a3', text: 'Map the wall for the screensaver', done: false }] }
+    ],
+    displays: [],
+    scenes: [],
+    cameras: [],
+    // 2 across x 3 down; iPads 1-6 numbered left to right, top to bottom
+    wall: { cols: 2, rows: 3, orientation: 'landscape', gap: 0.15, cells: { 1: [0, 0], 2: [1, 0], 3: [0, 1], 4: [1, 1], 5: [0, 2], 6: [1, 2] } },
+    screensaver: { active: false, mode: 'cycle', text: 'WAR ROOM', color: 'red', speed: 1, startedAt: 0, endAt: 0,
+      auto: { enabled: false, every: 30, duration: 60 }, lastEnd: 0 },
+    _lastScheduleFire: ''
+  };
+}
+
+// ---------- Persistence (atomic writes) ----------
+let state;
+function loadState() {
+  try {
+    state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch (e) {
+    state = defaultState();
+    saveState();
+    return;
+  }
+  const d = defaultState();
+  state.settings = Object.assign({}, d.settings, state.settings || {});
+  state.settings.schedule = Object.assign({}, d.settings.schedule, state.settings.schedule || {});
+  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras']) if (!Array.isArray(state[k])) state[k] = d[k];
+  state.wall = Object.assign({}, d.wall, state.wall || {});
+  state.screensaver = Object.assign({}, d.screensaver, state.screensaver || {});
+  if (state.wall.cols === 3 && state.wall.rows === 2 && !Object.keys(state.wall.cells || {}).length) state.wall = d.wall;
+  state.screensaver.auto = Object.assign({}, d.screensaver.auto, state.screensaver.auto || {});
+  // Upgrade from v1: add the new starter layouts and migrate old fields
+  if ((state.schema || 1) < SCHEMA) {
+    for (const l of presetLayouts()) if (!byId(state.layouts, l.id)) state.layouts.push(l);
+    for (const t of state.timers) {
+      if (typeof t.sound === 'boolean') t.sound = t.sound ? 'chime' : 'none';
+      if (t.flash === undefined) t.flash = true;
+      if (!t.alertScope) t.alertScope = 'showing';
+    }
+    for (const l of state.layouts) for (const p of l.panels) if (p.type === 'spawn' && typeof p.sound === 'boolean') p.sound = p.sound ? 'chime' : 'none';
+    if (!byId(state.lists, 'todo')) state.lists.push(d.lists[0]);
+    state.schema = SCHEMA;
+  }
+  if (state.schema < 4) {
+    for (const l of state.layouts) l.panels = l.panels.map(p => cleanPanel(p));
+    state.schema = 4;
+  }
+  saveState();
+}
+let saveTimer = null;
+function saveState() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeStateNow, 150);
+}
+function writeStateNow() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = STATE_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+  fs.renameSync(tmp, STATE_FILE);
+}
+
+// ---------- Helpers ----------
+function byId(arr, id) { return arr.find(x => x.id === id); }
+const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+const rid = () => crypto.randomBytes(4).toString('hex');
+function uniqueId(arr, base) {
+  let id = slug(base) || 'item';
+  let n = 2;
+  const orig = id;
+  while (byId(arr, id)) id = orig + '-' + (n++);
+  return id;
+}
+
+// UTC offset (minutes) for an IANA zone at a moment.
+function tzOffsetMinutes(tz, at) {
+  if (!tz || tz === 'EPOCH') return 0;
+  try {
+    const d = at || new Date();
+    const parts = {};
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).formatToParts(d).forEach(p => { parts[p.type] = p.value; });
+    const asUTC = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
+    return Math.round((asUTC - Math.floor(d.getTime() / 1000) * 1000) / 60000);
+  } catch (e) { return 0; }
+}
+function validTz(tz) {
+  if (tz === 'EPOCH') return true;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch (e) { return false; }
+}
+// Wall-clock parts in a timezone
+function zonedParts(tz, ms) {
+  const d = new Date((ms || Date.now()) + tzOffsetMinutes(tz, new Date(ms || Date.now())) * 60000);
+  return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), wd: d.getUTCDay() };
+}
+const hhmm = p => String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0');
+// "2027-01-01T00:00" in a timezone -> epoch ms
+function localToEpoch(str, tz) {
+  const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return null;
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  let ep = guess - tzOffsetMinutes(tz, new Date(guess)) * 60000;
+  ep = guess - tzOffsetMinutes(tz, new Date(ep)) * 60000;
+  return ep;
+}
+const homeTz = () => state.settings.timezone;
+
+// ---------- Displays ----------
+function ensureDisplay(id) {
+  let d = byId(state.displays, id);
+  if (!d) {
+    d = {
+      id, name: 'Display ' + id,
+      layoutId: (byId(state.layouts, 'world') || state.layouts[0] || {}).id || null,
+      sleep: false, lastSeen: 0, info: {},
+      shuffle: { enabled: false, layouts: [], interval: 60, random: false, index: 0, at: 0 }
+    };
+    state.displays.push(d);
+    state.displays.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    saveState();
+  }
+  if (!d.shuffle) d.shuffle = { enabled: false, layouts: [], interval: 60, random: false, index: 0, at: 0 };
+  return d;
+}
+function effectiveLayoutId(d) {
+  const sh = d.shuffle;
+  if (sh && sh.enabled) {
+    const ids = sh.layouts.filter(id => byId(state.layouts, id));
+    if (ids.length) return ids[sh.index % ids.length];
+  }
+  return d.layoutId;
+}
+
+// ---------- Alerts (full-screen flash + sound on the iPads) ----------
+let alerts = [];
+function raiseAlert(a) {
+  const alert = Object.assign({
+    id: rid(), title: 'Alert', sub: '', color: 'red', sound: 'chime', displays: [],
+    createdAt: Date.now(), until: Date.now() + 60000, source: ''
+  }, a);
+  // Replace an existing alert from the same source
+  if (alert.source) alerts = alerts.filter(x => x.source !== alert.source);
+  alerts.push(alert);
+  console.log(`[alert] ${alert.title}`);
+  broadcast();
+  return alert;
+}
+function dismissAlert(id) {
+  const before = alerts.length;
+  alerts = alerts.filter(a => a.id !== id);
+  if (alerts.length !== before) broadcast();
+}
+function alertsFor(displayId) {
+  const now = Date.now();
+  return alerts.filter(a => a.until > now && (!a.displays.length || a.displays.includes(displayId)));
+}
+
+// ---------- Alarms ----------
+function nextAlarmFire(al, from) {
+  // Next time this alarm will fire, as epoch ms (searches 8 days ahead)
+  if (!al.enabled) return null;
+  const tz = homeTz();
+  const [H, M] = al.time.split(':').map(Number);
+  const p = zonedParts(tz, from);
+  for (let i = 0; i < 8; i++) {
+    const day = new Date(Date.UTC(p.y, p.mo, p.d + i));
+    const wd = day.getUTCDay();
+    if (al.days.length && !al.days.includes(wd)) continue;
+    const str = day.toISOString().slice(0, 10) + 'T' + al.time;
+    const ep = localToEpoch(str, tz);
+    if (ep > from) return ep;
+  }
+  return null;
+}
+const DAYN = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+function alarmSummary(alarmId) {
+  const now = Date.now();
+  const list = state.alarms.filter(a => (!alarmId || a.id === alarmId));
+  let best = null;
+  for (const a of list) {
+    const t = a.snoozeUntil > now ? a.snoozeUntil : nextAlarmFire(a, now);
+    if (t && (!best || t < best.t)) best = { a, t };
+  }
+  if (!best) return { text: list.length ? 'ALARM OFF' : 'NO ALARM', ringing: false };
+  const p = zonedParts(homeTz(), best.t);
+  const today = zonedParts(homeTz(), now);
+  const sameDay = p.d === today.d && p.mo === today.mo;
+  return { text: (best.a.snoozeUntil > now ? 'SNOOZED ' : 'ALARM ') + hhmm(p) + (sameDay ? '' : ' ' + DAYN[p.wd]) + (best.a.label ? '  ·  ' + best.a.label : ''), at: best.t };
+}
+
+// ---------- Weather (open-meteo.com, free, no key) ----------
+const weatherCache = {};
+const WMO = { 0: 'CLEAR', 1: 'MOSTLY CLEAR', 2: 'PARTLY CLOUDY', 3: 'OVERCAST', 45: 'FOG', 48: 'FOG', 51: 'DRIZZLE', 53: 'DRIZZLE', 55: 'DRIZZLE',
+  56: 'FREEZING DRIZZLE', 57: 'FREEZING DRIZZLE', 61: 'LIGHT RAIN', 63: 'RAIN', 65: 'HEAVY RAIN', 66: 'FREEZING RAIN', 67: 'FREEZING RAIN',
+  71: 'LIGHT SNOW', 73: 'SNOW', 75: 'HEAVY SNOW', 77: 'SNOW', 80: 'SHOWERS', 81: 'SHOWERS', 82: 'HEAVY SHOWERS', 85: 'SNOW SHOWERS', 86: 'SNOW SHOWERS',
+  95: 'THUNDERSTORM', 96: 'STORM + HAIL', 99: 'STORM + HAIL' };
+const wKey = (lat, lon) => Number(lat).toFixed(2) + ',' + Number(lon).toFixed(2);
+async function refreshWeather(lat, lon) {
+  const key = wKey(lat, lon);
+  const c = weatherCache[key] || (weatherCache[key] = { fetchedAt: 0, data: null, busy: false });
+  if (c.busy || Date.now() - c.fetchedAt < 15 * 60000) return;
+  c.busy = true;
+  try {
+    const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon +
+      '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day' +
+      '&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&timezone=auto&forecast_days=5';
+    const r = await fetch(u, { signal: AbortSignal.timeout(10000) });
+    const j = await r.json();
+    c.data = {
+      temp: Math.round(j.current.temperature_2m), feels: Math.round(j.current.apparent_temperature),
+      hum: j.current.relative_humidity_2m, wind: Math.round(j.current.wind_speed_10m), isDay: j.current.is_day !== 0,
+      text: WMO[j.current.weather_code] || '', code: j.current.weather_code,
+      tempC: j.current.temperature_2m, feelsC: j.current.apparent_temperature,
+      days: j.daily.time.map((t, i) => ({ date: t, hi: Math.round(j.daily.temperature_2m_max[i]), lo: Math.round(j.daily.temperature_2m_min[i]),
+        code: j.daily.weather_code[i], text: WMO[j.daily.weather_code[i]] || '', rain: j.daily.precipitation_probability_max ? j.daily.precipitation_probability_max[i] : null })),
+      updated: Date.now()
+    };
+    c.fetchedAt = Date.now();
+    broadcast();
+  } catch (e) {
+    c.fetchedAt = Date.now() - 13 * 60000; // retry in ~2 minutes
+    console.log('[weather] fetch failed:', e.message);
+  } finally { c.busy = false; }
+}
+
+// ---------- Photos (slideshow panel) ----------
+// Scans PHOTOS_DIR and one level of subfolders (albums) every 30s.
+const PHOTO_EXT = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp' };
+let photoIndex = { albums: { '': [] }, skipped: 0, sig: '' };
+function scanPhotos() {
+  const albums = { '': [] };
+  let skipped = 0;
+  try { fs.mkdirSync(PHOTOS_DIR, { recursive: true }); } catch (e) { /* ignore */ }
+  const scan = (dir, album) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      if (e.isDirectory() && album === '') { albums[e.name] = []; scan(path.join(dir, e.name), e.name); continue; }
+      if (!e.isFile()) continue;
+      const ext = path.extname(e.name).toLowerCase();
+      if (PHOTO_EXT[ext]) albums[album].push(e.name);
+      else if (ext === '.heic' || ext === '.heif') skipped++;
+    }
+    albums[album].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  };
+  scan(PHOTOS_DIR, '');
+  const sig = JSON.stringify(albums);
+  const changed = sig !== photoIndex.sig;
+  photoIndex = { albums, skipped, sig };
+  if (changed && typeof broadcast === 'function' && clients.size) broadcast();
+}
+function photoPath(rel) {
+  // "album/file.jpg" or "file.jpg" -> absolute path inside PHOTOS_DIR, or null
+  const parts = String(rel || '').split('/').filter(Boolean);
+  if (!parts.length || parts.length > 2 || parts.some(x => x === '..' || x.startsWith('.') || /[\\:]/.test(x))) return null;
+  const abs = path.resolve(PHOTOS_DIR, ...parts);
+  if (!abs.startsWith(PHOTOS_DIR + path.sep)) return null;
+  if (!PHOTO_EXT[path.extname(abs).toLowerCase()]) return null;
+  return abs;
+}
+
+// ---------- Videos (media panel) ----------
+// The folder is chosen in the admin (Settings), else VIDEOS_DIR, else a "videos"
+// folder next to "data". Scanned 4 levels deep every minute.
+const VIDEO_EXT = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.avi': 'video/x-msvideo' };
+const IPAD_OK = { '.mp4': 1, '.m4v': 1, '.mov': 1, '.m3u8': 1 };
+const defaultVideosDir = path.resolve(process.env.VIDEOS_DIR || path.join(DATA_DIR, '..', 'videos'));
+const videosDir = () => path.resolve((state && state.settings.videosDir) || defaultVideosDir);
+let videoIndex = { dir: '', files: [], folders: [''], error: '' };
+function scanVideos() {
+  const root = videosDir(), files = [], folders = [''];
+  let error = '';
+  if (root === defaultVideosDir) { try { fs.mkdirSync(root, { recursive: true }); } catch (e) { /* ignore */ } }
+  const walk = (dir, rel, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (!rel) error = 'Cannot read ' + root + ' (' + e.code + ')'; return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || files.length >= 5000) continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory() && depth < 4) { folders.push(r); walk(path.join(dir, e.name), r, depth + 1); continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      if (!e.isFile() || !VIDEO_EXT[ext] || ext === '.ts') continue;
+      let size = 0; try { size = fs.statSync(path.join(dir, e.name)).size; } catch (x) { /* ignore */ }
+      files.push({ path: r, size, ok: !!IPAD_OK[ext] });
+    }
+  };
+  walk(root, '', 0);
+  files.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  const changed = JSON.stringify(files) !== JSON.stringify(videoIndex.files) || root !== videoIndex.dir;
+  videoIndex = { dir: root, files, folders, error };
+  if (changed && clients.size) broadcast();
+}
+function videoPath(rel) {
+  const root = videosDir();
+  const parts = String(rel || '').split('/').filter(Boolean);
+  if (!parts.length || parts.some(x => x === '..' || /[\\:]/.test(x))) return null;
+  const abs = path.resolve(root, ...parts);
+  if (!abs.startsWith(root + path.sep) || !VIDEO_EXT[path.extname(abs).toLowerCase()]) return null;
+  return abs;
+}
+// Byte-range streaming: iOS refuses to play video from a server without it
+function serveVideo(req, res, abs) {
+  fs.stat(abs, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end(); }
+    const type = VIDEO_EXT[path.extname(abs).toLowerCase()];
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (!m) {
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(abs).pipe(res);
+    }
+    let start = m[1] ? parseInt(m[1], 10) : st.size - parseInt(m[2], 10);
+    let end = m[1] && m[2] ? parseInt(m[2], 10) : st.size - 1;
+    if (isNaN(start) || start < 0 || start >= st.size || end < start) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); return res.end(); }
+    end = Math.min(end, st.size - 1);
+    res.writeHead(206, { 'Content-Type': type, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${st.size}`,
+      'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(abs, { start, end }).pipe(res);
+  });
+}
+// youtube.com/watch?v=ID, youtu.be/ID, /live/ID, /shorts/ID, /embed/ID, a bare ID, or a playlist link
+function parseYouTube(u) {
+  u = String(u || '').trim();
+  const list = (u.match(/[?&]list=([\w-]+)/) || [])[1] || '';
+  const id = (u.match(/(?:v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([\w-]{11})/) || [])[1] || (/^[\w-]{11}$/.test(u) ? u : '');
+  return { videoId: id, listId: id ? '' : list };
+}
+
+// ---------- Cameras ----------
+// Every camera becomes a stream of JPEG frames that the iPads fetch from
+// /cam/<id>.jpg. A camera only runs while something is looking at it, and
+// stops 20 seconds after the last viewer. Sources:
+//   bambu (P1/A1)  - the printer's own JPEG-over-TLS protocol on port 6000 (built in)
+//   bambu (X1/H2)  - RTSPS on port 322, converted by ffmpeg
+//   unifi          - Protect Integration API snapshots (API key), or its RTSP URL via ffmpeg
+//   rtsp / mjpeg / snapshot - any other camera
+const tls = require('tls');
+const { spawn } = require('child_process');
+const IDLE_MS = 20000;
+const cams = {}; // id -> runtime
+function findFfmpeg() {
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const tries = [process.env.FFMPEG_PATH, path.join(__dirname, 'bin', exe)]
+    .concat(String(process.env.PATH || '').split(path.delimiter).map(d => path.join(d, exe)));
+  for (const t of tries) { try { if (t && fs.statSync(t).isFile()) return t; } catch (e) { /* next */ } }
+  return null;
+}
+const redact = s => String(s || '').replace(/\/\/[^@\s/]*@/g, '//***@').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
+function camRt(id) {
+  return cams[id] || (cams[id] = { frame: null, frameAt: 0, error: '', lastView: 0, running: false, stop: null, waiters: [], count: 0, fps: 0, fpsMark: Date.now(), retry: null });
+}
+function camFrame(rt, buf) {
+  rt.frame = buf; rt.frameAt = Date.now(); rt.error = ''; rt.count++; rt.failStreak = 0;
+  const w = rt.waiters; rt.waiters = []; w.forEach(f => f());
+}
+// Split a byte stream into JPEG images (ffmpeg output, MJPEG streams)
+function jpegSplitter(onFrame) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    for (;;) {
+      const s = buf.indexOf(Buffer.from([0xff, 0xd8]));
+      if (s < 0) { buf = buf.subarray(Math.max(0, buf.length - 1)); return; }
+      const e = buf.indexOf(Buffer.from([0xff, 0xd9]), s + 2);
+      if (e < 0) { buf = buf.subarray(s); if (buf.length > 20e6) buf = Buffer.alloc(0); return; }
+      onFrame(Buffer.from(buf.subarray(s, e + 2)));
+      buf = buf.subarray(e + 2);
+    }
+  };
+}
+function httpGet(url, headers, onResponse, onError) {
+  const u = new URL(url);
+  const mod = u.protocol === 'https:' ? require('https') : http;
+  const req = mod.request(u, { headers: Object.assign({ 'User-Agent': 'war-room-hub' }, headers || {}), rejectUnauthorized: false, timeout: 12000 }, onResponse);
+  req.on('timeout', () => req.destroy(new Error('Timed out')));
+  req.on('error', onError);
+  req.end();
+  return req;
+}
+function getBuffer(url, headers) {
+  return new Promise((resolve, reject) => {
+    httpGet(url, headers, res => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => (res.statusCode === 200 ? resolve(Buffer.concat(parts)) : reject(new Error('HTTP ' + res.statusCode + (res.statusCode === 401 ? ' (check the API key)' : '')))));
+    }, reject);
+  });
+}
+// Bambu P1/A1: TLS to port 6000, an 80-byte login (bblp + access code), then
+// frames of a 16-byte header (JPEG length in the first 3 bytes) + the JPEG.
+function bambuSource(cam, onFrame, onErr, onEnd) {
+  const sock = tls.connect({ host: cam.host, port: 6000, rejectUnauthorized: false }, () => {
+    const auth = Buffer.alloc(80);
+    auth.writeUInt32LE(0x40, 0); auth.writeUInt32LE(0x3000, 4);
+    auth.write('bblp', 16, 'ascii'); auth.write(String(cam.accessCode || ''), 48, 'ascii');
+    sock.write(auth);
+  });
+  let buf = Buffer.alloc(0), need = 0, gotFrame = false, failed = false;
+  sock.on('data', d => {
+    buf = buf.length ? Buffer.concat([buf, d]) : d;
+    for (;;) {
+      if (!need) {
+        if (buf.length < 16) return;
+        need = buf.readUIntLE(0, 3); buf = buf.subarray(16);
+        if (!need || need > 8e6) { onErr('Unexpected data from the printer'); sock.destroy(); return; }
+      }
+      if (buf.length < need) return;
+      const jpg = Buffer.from(buf.subarray(0, need)); buf = buf.subarray(need); need = 0;
+      if (jpg[0] === 0xff && jpg[1] === 0xd8) { gotFrame = true; onFrame(jpg); }
+    }
+  });
+  sock.setTimeout(20000, () => { onErr('No picture from the printer for 20s — check the access code, and that its camera is on'); sock.destroy(); });
+  sock.on('error', e => { failed = true; onErr(e.code === 'ECONNREFUSED' ? 'The printer refused the connection on port 6000' : e.code === 'EHOSTUNREACH' || e.code === 'ETIMEDOUT' ? 'Printer not reachable at ' + cam.host : e.message); });
+  // The printer simply hangs up when the access code is wrong
+  sock.on('close', () => { if (!gotFrame && !failed) onErr('The printer closed the connection — check the access code, and that LAN liveview/camera is on'); onEnd(); });
+  return () => sock.destroy();
+}
+function ffmpegSource(url, fps, onFrame, onErr, onEnd) {
+  const exe = findFfmpeg();
+  if (!exe) { onErr('ffmpeg is needed for this camera — run install-windows.ps1 -Ffmpeg on the server'); setTimeout(onEnd, 0); return () => {}; }
+  const args = ['-hide_banner', '-loglevel', 'error'];
+  if (/^rtsps?:/i.test(url)) args.push('-rtsp_transport', 'tcp');
+  args.push('-i', url, '-an', '-vf', `fps=${fps},scale='min(1280,iw)':-2`, '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1');
+  const p = spawn(exe, args, { windowsHide: true });
+  let err = '';
+  p.stderr.on('data', d => { err = (err + d).slice(-600); });
+  p.stdout.on('data', jpegSplitter(onFrame));
+  p.on('error', e => onErr(e.message));
+  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err)); onEnd(); });
+  return () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } };
+}
+function pollSource(getter, everyMs, onFrame, onErr, onEnd) {
+  let stopped = false;
+  (async () => {
+    while (!stopped) {
+      const t = Date.now();
+      try { onFrame(await getter()); } catch (e) { onErr(redact(e.message)); await new Promise(r => setTimeout(r, 4000)); }
+      await new Promise(r => setTimeout(r, Math.max(150, everyMs - (Date.now() - t))));
+    }
+    onEnd();
+  })();
+  return () => { stopped = true; };
+}
+function mjpegSource(url, onFrame, onErr, onEnd) {
+  const req = httpGet(url, {}, res => {
+    if (res.statusCode !== 200) { onErr('HTTP ' + res.statusCode); res.resume(); return; }
+    res.on('data', jpegSplitter(onFrame));
+  }, e => onErr(redact(e.message)));
+  req.on('close', onEnd);
+  return () => req.destroy();
+}
+function protectUrl(cam, p) { return 'https://' + String(cam.host).replace(/^https?:\/\//, '').replace(/\/+$/, '') + '/proxy/protect/integration/v1' + p; }
+function camOpen(cam, rt) {
+  const onFrame = b => camFrame(rt, b), onErr = m => { rt.error = m; };
+  const fps = Math.max(1, Math.min(10, cam.fps || 4));
+  switch (cam.type) {
+    case 'bambu':
+      if (cam.model === 'x1') return ffmpegSource(`rtsps://bblp:${encodeURIComponent(cam.accessCode || '')}@${cam.host}:322/streaming/live/1`, fps, onFrame, onErr, () => camEnded(cam, rt));
+      return bambuSource(cam, onFrame, onErr, () => camEnded(cam, rt));
+    case 'unifi':
+      if (cam.mode === 'rtsp') return ffmpegSource(cam.url, fps, onFrame, onErr, () => camEnded(cam, rt));
+      return pollSource(() => getBuffer(protectUrl(cam, '/cameras/' + encodeURIComponent(cam.cameraId) + '/snapshot'), { 'X-API-KEY': cam.apiKey }),
+        1000 / Math.min(fps, 2), onFrame, onErr, () => camEnded(cam, rt));
+    case 'mjpeg': return mjpegSource(cam.url, onFrame, onErr, () => camEnded(cam, rt));
+    case 'snapshot': return pollSource(() => getBuffer(cam.url), 1000 / Math.min(fps, 4), onFrame, onErr, () => camEnded(cam, rt));
+    default: return ffmpegSource(cam.url, fps, onFrame, onErr, () => camEnded(cam, rt)); // rtsp and anything ffmpeg can open
+  }
+}
+function camEnded(cam, rt) {
+  rt.stop = null;
+  if (!rt.running) return;
+  // Still being watched: try again in a few seconds
+  clearTimeout(rt.retry);
+  rt.failStreak = (rt.failStreak || 0) + 1; // 4s, 8s, 16s... up to a minute while it keeps failing
+  rt.retry = setTimeout(() => { if (rt.running && !rt.stop) { const c = byId(state.cameras, cam.id); if (c) rt.stop = camOpen(c, rt); } },
+    Math.min(60000, 4000 * Math.pow(2, Math.min(4, rt.failStreak - 1))));
+}
+function camWatch(id) {
+  const cam = byId(state.cameras || [], id);
+  if (!cam) return null;
+  const rt = camRt(id);
+  rt.lastView = Date.now();
+  if (!rt.running) { rt.running = true; rt.error = ''; rt.stop = camOpen(cam, rt); }
+  return rt;
+}
+function camStop(id) {
+  const rt = cams[id]; if (!rt) return;
+  rt.running = false; clearTimeout(rt.retry);
+  if (rt.stop) { try { rt.stop(); } catch (e) { /* ignore */ } rt.stop = null; }
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, rt] of Object.entries(cams)) {
+    if (rt.running && now - rt.lastView > IDLE_MS) camStop(id);
+    if (!byId(state.cameras || [], id)) { camStop(id); delete cams[id]; }
+    rt.fps = Math.round(rt.count / ((now - rt.fpsMark) / 1000) * 10) / 10; rt.count = 0; rt.fpsMark = now;
+  }
+}, 5000);
+// Secrets (access codes, API keys) never go back to the browser
+const camPublic = c => Object.assign({}, c, { accessCode: undefined, apiKey: undefined, hasSecret: !!(c.accessCode || c.apiKey),
+  url: c.url ? redact(c.url) : '' });
+function cleanCamera(b, old) {
+  const type = ['bambu', 'unifi', 'rtsp', 'mjpeg', 'snapshot'].includes(b.type) ? b.type : 'rtsp';
+  const keep = (k) => (b[k] !== undefined && b[k] !== '' ? str(b[k], 300) : (old && old[k]) || '');
+  const c = { name: str(b.name || 'Camera', 60), type, fps: Math.max(1, Math.min(10, parseInt(b.fps, 10) || 4)) };
+  if (type === 'bambu') Object.assign(c, { host: str(b.host, 100).trim(), model: b.model === 'x1' ? 'x1' : 'p1', accessCode: keep('accessCode') });
+  else if (type === 'unifi') Object.assign(c, { host: str(b.host, 100).trim(), apiKey: keep('apiKey'), cameraId: str(b.cameraId, 80),
+    mode: b.mode === 'rtsp' ? 'rtsp' : 'snapshot', url: b.mode === 'rtsp' ? keep('url') : '' });
+  else c.url = keep('url');
+  // a URL shown back to the admin is redacted; don't save the redacted copy over the real one
+  if (c.url && c.url.includes('//***@') && old && old.url) c.url = old.url;
+  return c;
+}
+
+// ---------- What each iPad gets ----------
+function payloadFor(client) {
+  let display, layout;
+  if (client.preview) {
+    layout = byId(state.layouts, client.preview) || null;
+    display = { id: client.previewCell ? client.previewCell.id : 'preview', name: 'Preview', sleep: false };
+  } else {
+    display = client.mirror ? byId(state.displays, client.id) : ensureDisplay(client.id);
+    // "Play on…" from the admin temporarily replaces the layout
+    layout = display.cast ? { id: 'cast', name: 'Now playing', direction: 'column', panels: [display.cast] }
+      : byId(state.layouts, effectiveLayoutId(display)) || null;
+  }
+  const timers = {}, zones = {}, lists = {}, weather = {};
+  let alarm = null;
+  const tz = homeTz();
+  zones[tz] = tzOffsetMinutes(tz);
+  if (layout) {
+    layout = JSON.parse(JSON.stringify(layout));
+    for (const p of layout.panels) {
+      const ptz = p.tz || tz;
+      if (p.tz !== undefined || ['clock', 'analog'].includes(p.type)) zones[ptz] = tzOffsetMinutes(ptz);
+      if (p.type === 'timer') { const t = byId(state.timers, p.timerId); if (t) timers[t.id] = t; }
+      if (p.type === 'tasks') { const l = byId(state.lists, p.listId); if (l) lists[l.id] = l; }
+      if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
+      if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
+      if (p.type === 'alarm') alarm = alarmSummary(p.alarmId);
+      if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; }
+      if (p.type === 'media' && p.source === 'folder') {
+        const pre = p.folder ? p.folder + '/' : '';
+        p.files = videoIndex.files.filter(f => f.ok && f.path.startsWith(pre)).slice(0, 2000).map(f => f.path);
+      }
+      if (p.type === 'photos') {
+        const list = photoIndex.albums[p.album || ''] || [];
+        p.photos = list.slice(0, 3000).map(n => (p.album ? p.album + '/' : '') + n);
+      }
+      if (p.type === 'weather' && Number.isFinite(+p.lat)) {
+        const k = wKey(p.lat, p.lon);
+        refreshWeather(p.lat, p.lon);
+        p.wkey = k;
+        if (weatherCache[k] && weatherCache[k].data) weather[k] = weatherCache[k].data;
+      }
+    }
+  }
+  // Wall position + screensaver
+  let wall = null;
+  const cell = client.previewCell || (state.wall.cells[display.id] ? { col: state.wall.cells[display.id][0], row: state.wall.cells[display.id][1] } : null);
+  if (cell) wall = { cols: state.wall.cols, rows: state.wall.rows, orientation: state.wall.orientation, gap: state.wall.gap, col: cell.col, row: cell.row };
+  const ss = state.screensaver;
+  const saver = client.previewSaver
+    ? { active: true, mode: client.previewSaver, text: ss.text, color: ss.color, speed: ss.speed, startedAt: SERVER_START }
+    : { active: !!(ss.active && wall), mode: ss.mode, text: ss.text, color: ss.color, speed: ss.speed, startedAt: ss.startedAt };
+  saver.photoInterval = ss.photoInterval || 12;
+  if (saver.active && ['cycle', 'photowall', 'bigphoto'].includes(saver.mode)) {
+    const album = ss.album || '';
+    saver.photos = (photoIndex.albums[album] || []).slice(0, 2000).map(n => (album ? album + '/' : '') + n);
+  }
+  return {
+    version: VERSION,
+    appVersion: APP_VERSION,
+    serverNow: Date.now(),
+    defaultTz: tz,
+    display: { id: display.id, name: display.name, sleep: !!display.sleep, muted: !!display.muted, volume: display.volume == null ? 80 : display.volume },
+    dailyRefresh: !!state.settings.dailyRefresh,
+    layout, timers, lists, weather, alarm,
+    tzOffsets: zones,
+    alerts: client.preview && !client.mirror ? [] : alertsFor(display.id),
+    wall, saver
+  };
+}
+const SERVER_START = Date.now();
+
+// ---------- SSE clients ----------
+const clients = new Set();
+let clientSeq = 0;
+setTimeout(scanPhotos, 0);
+setInterval(scanPhotos, 30000);
+setTimeout(scanVideos, 0);
+setInterval(scanVideos, 60000);
+
+function send(client, event, data) {
+  try { client.res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* cleaned up on close */ }
+}
+function pushConfig(client) { send(client, 'config', payloadFor(client)); }
+let bcTimer = null;
+function broadcast() {
+  // Coalesce bursts of changes into one push
+  if (bcTimer) return;
+  bcTimer = setTimeout(() => { bcTimer = null; for (const c of clients) pushConfig(c); }, 30);
+}
+function clientsFor(displayId) { return [...clients].filter(c => !c.preview && c.id === displayId); }
+function displaysShowingTimer(timerId) {
+  return state.displays.filter(d => {
+    const l = byId(state.layouts, effectiveLayoutId(d));
+    return l && l.panels.some(p => p.type === 'timer' && p.timerId === timerId);
+  }).map(d => d.id);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const c of clients) {
+    send(c, 'ping', { serverNow: now, tzOffsets: payloadFor(c).tzOffsets });
+    if (!c.preview) { const d = byId(state.displays, c.id); if (d) d.lastSeen = now; }
+  }
+}, HEARTBEAT_MS);
+
+// ---------- The 1-second engine: timers, alarms, shuffle, screensaver ----------
+const firedAlarms = new Set();
+setInterval(() => {
+  const now = Date.now();
+  let changed = false;
+
+  // Countdown timers reaching zero
+  for (const t of state.timers) {
+    if (t.mode !== 'countdown' || !t.running) { t._fired = false; continue; }
+    const remaining = t.duration * 1000 - (t.accumulated + now - t.startedAt);
+    if (remaining <= 0 && !t._fired) {
+      t._fired = true;
+      if (t.flash || (t.sound && t.sound !== 'none')) {
+        raiseAlert({ title: t.name, sub: "TIME'S UP", color: t.color, sound: t.sound || 'none', flash: !!t.flash,
+          displays: t.alertScope === 'all' ? [] : displaysShowingTimer(t.id), until: now + 30000, source: 'timer:' + t.id });
+      }
+    } else if (remaining > 0) t._fired = false;
+  }
+
+  // Alarms
+  const p = zonedParts(homeTz(), now);
+  const today = `${p.y}-${p.mo}-${p.d}`;
+  for (const al of state.alarms) {
+    let fire = false;
+    if (al.enabled && al.time === hhmm(p) && (!al.days.length || al.days.includes(p.wd))) {
+      const key = al.id + '@' + today + ' ' + al.time;
+      if (!firedAlarms.has(key)) { firedAlarms.add(key); fire = true; }
+    }
+    if (al.snoozeUntil && now >= al.snoozeUntil) { al.snoozeUntil = 0; fire = true; changed = true; }
+    if (fire) raiseAlert({ title: al.label || 'Alarm', sub: hhmm(p), color: al.color, sound: al.sound, flash: true,
+      displays: al.displays || [], until: now + (al.duration || 300) * 1000, source: 'alarm:' + al.id, alarmId: al.id });
+  }
+  if (firedAlarms.size > 500) firedAlarms.clear();
+
+  // Shuffle
+  for (const d of state.displays) {
+    const sh = d.shuffle;
+    if (!sh || !sh.enabled) continue;
+    const ids = sh.layouts.filter(id => byId(state.layouts, id));
+    if (ids.length < 2) continue;
+    if (now - (sh.at || 0) >= Math.max(5, sh.interval) * 1000) {
+      if (sh.random) { let n; do { n = Math.floor(Math.random() * ids.length); } while (n === sh.index % ids.length); sh.index = n; }
+      else sh.index = (sh.index + 1) % ids.length;
+      sh.at = now;
+      changed = true;
+    }
+  }
+
+  // Screensaver: timed runs and the auto schedule
+  const ss = state.screensaver;
+  if (ss.active && ss.endAt && now >= ss.endAt) { ss.active = false; ss.endAt = 0; ss.lastEnd = now; changed = true; }
+  if (!ss.active && ss.auto.enabled && now - (ss.lastEnd || 0) >= ss.auto.every * 60000) {
+    ss.active = true; ss.startedAt = now; ss.endAt = now + ss.auto.duration * 1000; changed = true;
+  }
+
+  // Expired alerts
+  const before = alerts.length;
+  alerts = alerts.filter(a => a.until > now);
+  if (alerts.length !== before) changed = true;
+
+  if (changed) { saveState(); broadcast(); }
+}, 1000);
+
+// ---------- Sleep / wake schedule ----------
+setInterval(() => {
+  const s = state.settings.schedule;
+  if (!s.enabled) return;
+  const now = hhmm(zonedParts(homeTz()));
+  const key = new Date().toISOString().slice(0, 10) + ' ' + now;
+  if (state._lastScheduleFire === key) return;
+  let sleep = null;
+  if (now === s.sleepAt) sleep = true;
+  if (now === s.wakeAt) sleep = false;
+  if (sleep === null) return;
+  state._lastScheduleFire = key;
+  for (const d of state.displays) if (!d.scheduleExempt) d.sleep = sleep;
+  saveState();
+  broadcast();
+  console.log(`[schedule] ${sleep ? 'sleeping' : 'waking'} displays at ${now}`);
+}, 5000);
+
+// ---------- HTTP plumbing ----------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.ttf': 'font/ttf', '.json': 'application/json',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
+};
+function serveFile(res, file, cache) {
+  fs.readFile(path.join(PUBLIC_DIR, file), (err, buf) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+      'Cache-Control': cache ? 'public, max-age=86400' : 'no-cache'
+    });
+    res.end(buf);
+  });
+}
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    req.on('data', c => { buf += c; if (buf.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { resolve(buf ? JSON.parse(buf) : {}); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+const authed = req => !ADMIN_PIN || req.headers['x-pin'] === ADMIN_PIN;
+
+// ---------- Validation ----------
+const COLORS = ['red', 'green', 'amber', 'blue', 'white', 'orange', 'purple'];
+const SOUNDS = ['none', 'chime', 'beep', 'bell', 'siren', 'klaxon', 'pips', 'arcade'];
+const color = c => (COLORS.includes(c) ? c : 'red');
+const sound = s => (SOUNDS.includes(s) ? s : 'none');
+const tzOr = (tz, dflt) => (tz && validTz(tz) ? tz : dflt);
+const str = (v, n) => String(v == null ? '' : v).slice(0, n || 60);
+const DATE_FORMATS = ['none', 'day', 'date', 'daydate', 'full', 'numeric', 'iso'];
+const dateFmt = (v, dflt) => (DATE_FORMATS.includes(v) ? v : dflt);
+const dt = v => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v || '') ? v : null);
+function cleanPanel(p) {
+  p = p || {};
+  switch (p.type) {
+    case 'clock': {
+      const tz = tzOr(p.tz, 'UTC');
+      return { type: 'clock', label: str(p.label || tz, 40), tz, color: color(p.color),
+        showSeconds: p.showSeconds !== false, dateFormat: dateFmt(p.dateFormat, p.showDay ? 'daydate' : 'none'), dateLarge: !!p.dateLarge,
+        hour12: !!p.hour12, chime: sound(p.chime) };
+    }
+    case 'analog':
+      return { type: 'analog', label: str(p.label, 40), tz: tzOr(p.tz, 'UTC'), color: color(p.color), showSeconds: p.showSeconds !== false,
+        dateFormat: dateFmt(p.dateFormat, 'day'), dateLarge: !!p.dateLarge, showDigital: p.showDigital !== false };
+    case 'timer':
+      return { type: 'timer', timerId: str(p.timerId) };
+    case 'spawn': {
+      const marks = (Array.isArray(p.marks) ? p.marks : String(p.marks || '0').split(/[ ,]+/))
+        .map(Number).filter(n => Number.isFinite(n) && n >= 0 && n < 60);
+      return { type: 'spawn', label: str(p.label || 'Spawn', 40), marks: marks.length ? marks : [0],
+        urgentAt: Math.max(0, parseInt(p.urgentAt, 10) || 30), color: color(p.color),
+        tz: p.tz && validTz(p.tz) ? p.tz : '', sound: sound(p.sound), flash: !!p.flash };
+    }
+    case 'countdown':
+      return { type: 'countdown', label: str(p.label || 'Countdown', 50), target: dt(p.target) || '2030-01-01T00:00',
+        tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['auto', 'days', 'weeks', 'ymd', 'hours'].includes(p.format) ? p.format : 'auto',
+        color: color(p.color), sound: sound(p.sound), flash: !!p.flash };
+    case 'age':
+      return { type: 'age', label: str(p.label || 'Age', 50), birth: dt(p.birth) || '1990-01-01T00:00',
+        tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['ymd', 'years', 'days', 'seconds'].includes(p.format) ? p.format : 'ymd', color: color(p.color) };
+    case 'alarm':
+      return { type: 'alarm', alarmId: str(p.alarmId), color: color(p.color), showSeconds: !!p.showSeconds,
+        dateFormat: dateFmt(p.dateFormat, 'daydate'), dateLarge: !!p.dateLarge };
+    case 'tasks':
+      return { type: 'tasks', listId: str(p.listId), color: color(p.color), showDone: p.showDone !== false };
+    case 'date':
+      return { type: 'date', tz: p.tz && validTz(p.tz) ? p.tz : '', color: color(p.color), showCalendar: p.showCalendar !== false };
+    case 'progress': {
+      const bars = (Array.isArray(p.bars) ? p.bars : []).filter(b => ['day', 'week', 'month', 'year'].includes(b));
+      return { type: 'progress', tz: p.tz && validTz(p.tz) ? p.tz : '', color: color(p.color), bars: bars.length ? bars : ['day', 'week', 'month', 'year'] };
+    }
+    case 'weather':
+      return { type: 'weather', label: str(p.label, 40), lat: Math.max(-90, Math.min(90, +p.lat || 0)), lon: Math.max(-180, Math.min(180, +p.lon || 0)),
+        units: ['C', 'F', 'CF', 'FC'].includes(p.units) ? p.units : 'C', color: p.color === 'auto' ? 'auto' : color(p.color),
+        showHiLo: p.showHiLo !== false, showCondition: p.showCondition !== false, showDetails: p.showDetails !== false,
+        showForecast: p.showForecast !== false, days: Math.max(1, Math.min(4, parseInt(p.days, 10) || 3)) };
+    case 'photos':
+      return { type: 'photos', album: str(p.album, 80).replace(/[\\/]/g, ''), interval: Math.max(3, Math.min(3600, parseInt(p.interval, 10) || 20)),
+        order: p.order === 'name' ? 'name' : 'random', fit: p.fit === 'contain' ? 'contain' : 'cover', caption: !!p.caption, color: color(p.color) };
+    case 'camera':
+      return { type: 'camera', cameraId: str(p.cameraId, 60), fit: p.fit === 'contain' ? 'contain' : 'cover', showLabel: p.showLabel !== false,
+        fps: Math.max(1, Math.min(10, parseInt(p.fps, 10) || 4)) };
+    case 'media': {
+      const source = ['file', 'folder', 'youtube', 'twitch', 'url'].includes(p.source) ? p.source : 'file';
+      const out = { type: 'media', source, file: str(p.file, 400), folder: str(p.folder, 400), url: '', channel: '', videoId: '', listId: '', youtube: '',
+        loop: p.loop !== false, shuffle: !!p.shuffle, muted: !!p.muted, fit: p.fit === 'contain' ? 'contain' : 'cover', showTitle: !!p.showTitle };
+      if (source === 'url') out.url = /^https?:\/\//i.test(p.url || '') ? str(p.url, 800) : '';
+      if (source === 'twitch') out.channel = str(String(p.channel || '').replace(/^.*twitch\.tv\//i, '').replace(/[^\w]/g, ''), 40);
+      if (source === 'youtube') { out.youtube = str(p.youtube, 300); Object.assign(out, parseYouTube(p.youtube)); }
+      return out;
+    }
+    case 'message':
+    default:
+      return { type: 'message', text: str(p.text, 200), color: color(p.color), blink: !!p.blink };
+  }
+}
+function cleanLayout(l) {
+  return {
+    name: str(l.name || 'Layout'),
+    direction: ['auto', 'column', 'row', 'grid'].includes(l.direction) ? l.direction : 'auto',
+    panels: (Array.isArray(l.panels) ? l.panels : []).slice(0, 9).map(cleanPanel)
+  };
+}
+function applyTimerFields(t, b) {
+  if (b.name !== undefined) t.name = str(b.name, 40);
+  if (b.mode !== undefined) t.mode = b.mode === 'stopwatch' ? 'stopwatch' : 'countdown';
+  if (b.duration !== undefined) t.duration = Math.max(1, Math.min(359999, parseInt(b.duration, 10) || 60));
+  if (b.urgentAt !== undefined) t.urgentAt = Math.max(0, parseInt(b.urgentAt, 10) || 0);
+  if (b.color !== undefined) t.color = color(b.color);
+  if (b.sound !== undefined) t.sound = sound(b.sound);
+  if (b.flash !== undefined) t.flash = !!b.flash;
+  if (b.alertScope !== undefined) t.alertScope = b.alertScope === 'all' ? 'all' : 'showing';
+}
+function applyAlarmFields(a, b) {
+  if (b.label !== undefined) a.label = str(b.label, 40);
+  if (b.time !== undefined && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) a.time = b.time;
+  if (Array.isArray(b.days)) a.days = [...new Set(b.days.map(Number).filter(n => n >= 0 && n <= 6))].sort();
+  if (b.enabled !== undefined) a.enabled = !!b.enabled;
+  if (b.sound !== undefined) a.sound = sound(b.sound);
+  if (b.color !== undefined) a.color = color(b.color);
+  if (b.duration !== undefined) a.duration = Math.max(10, Math.min(3600, parseInt(b.duration, 10) || 300));
+  if (Array.isArray(b.displays)) a.displays = b.displays.map(String);
+}
+const timerElapsed = (t, now) => t.accumulated + (t.running ? now - t.startedAt : 0);
+
+// ---------- Public endpoints (no PIN): what an iPad tap can do ----------
+const soundStatus = {};
+async function publicApi(req, res, parts) {
+  const [, , , kind, id, sub, iid, action] = parts; // /api/public/<kind>/...
+  if (req.method === 'GET' && kind === 'mirror' && id) {
+    // Admin thumbnails poll this instead of holding a live connection
+    if (!byId(state.displays, id)) return json(res, 404, {});
+    return json(res, 200, payloadFor({ id, mirror: true }));
+  }
+  if (req.method !== 'POST') return json(res, 405, {});
+  if (kind === 'alerts' && id) { dismissAlert(id); return json(res, 200, { ok: true }); }
+  if (kind === 'status' && id) {
+    // Each iPad reports whether iOS is letting it play sound (it needs one tap after loading)
+    const d = byId(state.displays, id);
+    const snd = new URL(req.url, 'http://x').searchParams.get('sound');
+    const v = new URL(req.url, 'http://x').searchParams.get('v');
+    if (d && ['ready', 'locked'].includes(snd)) { soundStatus[id] = { sound: snd, at: Date.now(), v: v ? String(v).slice(0, 20) : '' }; }
+    return json(res, 200, { ok: true });
+  }
+  if (kind === 'lists' && sub === 'items' && action === 'toggle') {
+    const l = byId(state.lists, id); const it = l && byId(l.items, iid);
+    if (!it) return json(res, 404, {});
+    it.done = !it.done; saveState(); broadcast();
+    return json(res, 200, { ok: true });
+  }
+  json(res, 404, {});
+}
+
+// ---------- Admin API ----------
+async function api(req, res, parts) {
+  if (parts[2] === 'public') return publicApi(req, res, parts);
+  if (!authed(req)) return json(res, 401, { error: 'PIN required' });
+  const method = req.method;
+  const [, , kind, id, action, sub] = parts;
+  const isUpload = kind === 'photos' && id === 'upload';
+  const body = (method === 'POST' || method === 'PUT') && !isUpload ? await readBody(req) : {};
+  const done = (obj) => { saveState(); broadcast(); json(res, 200, obj || { ok: true }); };
+  const now = Date.now();
+
+  if (kind === 'state' && method === 'GET') {
+    const online = {};
+    for (const c of clients) if (!c.preview) online[c.id] = (online[c.id] || 0) + 1;
+    const showing = {};
+    for (const d of state.displays) showing[d.id] = effectiveLayoutId(d);
+    const nextAlarms = {};
+    for (const a of state.alarms) nextAlarms[a.id] = a.snoozeUntil > now ? a.snoozeUntil : nextAlarmFire(a, now);
+    for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
+    const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
+    return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+      https: httpsInfo });
+  }
+
+  // ---- Cameras ----
+  if (kind === 'cameras') {
+    if (method === 'POST' && id === 'unifi-list') {
+      // List the cameras on a UniFi Protect console (API key from the form, or the saved one)
+      const saved = body.cameraRef && byId(state.cameras, body.cameraRef);
+      const host = body.host || (saved && saved.host), key = body.apiKey || (saved && saved.apiKey);
+      if (!host || !key) return json(res, 400, { error: 'Enter the console address and API key' });
+      try {
+        const list = JSON.parse((await getBuffer(protectUrl({ host }, '/cameras'), { 'X-API-KEY': key, Accept: 'application/json' })).toString());
+        return json(res, 200, { cameras: (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.id, name: c.name, state: c.state, model: c.modelKey || c.type || '' })) });
+      } catch (e) { return json(res, 200, { error: 'Could not list cameras: ' + redact(e.message) }); }
+    }
+    if (method === 'POST' && !id) {
+      const c = Object.assign({ id: uniqueId(state.cameras, body.name || 'camera') }, cleanCamera(body));
+      state.cameras.push(c);
+      return done({ ok: true, id: c.id });
+    }
+    const c = id && byId(state.cameras, id);
+    if (!c) return json(res, 404, { error: 'No such camera' });
+    if (method === 'PUT') { Object.assign(c, cleanCamera(body, c)); camStop(c.id); return done(); }
+    if (method === 'DELETE') { state.cameras = state.cameras.filter(x => x !== c); camStop(c.id); return done(); }
+  }
+
+  // ---- Restart the server (it comes straight back when run by the installer, Docker or systemd) ----
+  if (kind === 'restart' && method === 'POST') {
+    json(res, 200, { ok: true, supervised: SUPERVISED });
+    console.log('[restart] requested from the admin');
+    setTimeout(() => { clearTimeout(saveTimer); try { writeStateNow(); } catch (e) { /* ignore */ } process.exit(0); }, 400);
+    return;
+  }
+
+  // ---- Updates from GitHub (Windows install: update.ps1 next to server.js) ----
+  if (kind === 'update') {
+    const script = path.join(__dirname, 'update.ps1'), confFile = path.join(__dirname, 'update.json');
+    // (PowerShell 5 writes JSON with a byte-order mark, which JSON.parse rejects)
+    const readJson = f => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/^﻿/, ''));
+    let conf = {}; try { conf = readJson('update.json'); } catch (e) { /* not configured */ }
+    let current = {}; try { current = readJson('VERSION.json'); } catch (e) { /* first install */ }
+    const supported = process.platform === 'win32' && fs.existsSync(script) && !!conf.repo;
+    const gh = (u) => fetch(u, { headers: { 'User-Agent': 'war-room-hub', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
+    if (method === 'PUT') {
+      // Choose the branch updates come from (e.g. a pull-request branch before it is merged)
+      if (!conf.repo) return json(res, 400, { error: 'Updates are not set up: run install-windows.ps1 on the server first' });
+      if (body.branch) conf.branch = String(body.branch).replace(/[^\w./-]/g, '').slice(0, 100);
+      fs.writeFileSync(confFile, JSON.stringify(conf, null, 2));
+      return json(res, 200, { ok: true, branch: conf.branch });
+    }
+    if (method === 'GET' && !id) {
+      const branch = conf.branch || 'main';
+      const out = { supported, repo: conf.repo || '', branch, current, autoUpdate: !!conf.autoUpdate, version: VERSION, appVersion: APP_VERSION };
+      if (conf.repo && new URL(req.url, 'http://x').searchParams.get('check')) {
+        try {
+          const [c, pk, br] = await Promise.all([
+            gh(`https://api.github.com/repos/${conf.repo}/commits/${encodeURIComponent(branch)}`).then(r => r.json()),
+            fetch(`https://raw.githubusercontent.com/${conf.repo}/${encodeURIComponent(branch)}/hub/package.json`, { signal: AbortSignal.timeout(8000) })
+              .then(r => (r.ok ? r.json() : null)).catch(() => null),
+            gh(`https://api.github.com/repos/${conf.repo}/branches?per_page=50`).then(r => r.json()).catch(() => [])
+          ]);
+          if (c.sha) out.latest = { sha: c.sha, date: c.commit && c.commit.committer && c.commit.committer.date, message: c.commit && c.commit.message, appVersion: pk && pk.version };
+          else out.error = c.message || 'GitHub said no';
+          if (c.sha && !pk) out.error = `The "${branch}" branch has no hub folder yet. Merge the pull request on GitHub, or pick the branch that has it below.`;
+          out.branches = Array.isArray(br) ? br.map(x => x.name) : [];
+        } catch (e) { out.error = 'Could not reach GitHub from the server'; }
+      }
+      return json(res, 200, out);
+    }
+    if (method === 'POST' && id === 'run') {
+      if (!supported) return json(res, 400, { error: 'Update now works on the Windows install (run install-windows.ps1 first)' });
+      // Runs detached: it downloads, copies the new files in, then restarts this server.
+      require('child_process').spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Force'],
+        { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'GET' && id === 'log') {
+      let log = ''; try { log = fs.readFileSync(path.join(DATA_DIR, 'update.log'), 'utf8').split('\n').slice(-15).join('\n'); } catch (e) { /* none */ }
+      return json(res, 200, { log });
+    }
+  }
+
+  // ---- City / country search (open-meteo geocoding; gives the timezone too) ----
+  if (kind === 'geocode' && method === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams.get('q') || '';
+    if (q.trim().length < 2) return json(res, 200, { results: [] });
+    try {
+      const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=' + encodeURIComponent(q.trim()),
+        { signal: AbortSignal.timeout(8000) });
+      const j = await r.json();
+      return json(res, 200, { results: (j.results || []).map(x => ({ name: x.name, admin1: x.admin1 || '', country: x.country || '',
+        timezone: x.timezone || '', lat: x.latitude, lon: x.longitude, population: x.population || 0, code: x.feature_code || '' })) });
+    } catch (e) {
+      return json(res, 200, { results: [], offline: true });
+    }
+  }
+
+  // ---- Photos ----
+  if (kind === 'photos') {
+    if (method === 'GET') {
+      scanPhotos();
+      return json(res, 200, { dir: PHOTOS_DIR, albums: photoIndex.albums, skipped: photoIndex.skipped });
+    }
+    if (method === 'PUT' && id === 'upload') {
+      const q = new URL(req.url, 'http://x').searchParams;
+      const album = String(q.get('album') || '').replace(/[^\w .-]/g, '').trim();
+      let name = path.basename(String(q.get('name') || 'photo.jpg')).replace(/[^\w .()-]/g, '_');
+      if (!PHOTO_EXT[path.extname(name).toLowerCase()]) name += '.jpg';
+      const dir = album ? path.join(PHOTOS_DIR, album) : PHOTOS_DIR;
+      fs.mkdirSync(dir, { recursive: true });
+      let target = path.join(dir, name), n = 2;
+      while (fs.existsSync(target)) { const ext = path.extname(name); target = path.join(dir, path.basename(name, ext) + '-' + (n++) + ext); }
+      let size = 0, failed = false;
+      const out = fs.createWriteStream(target);
+      await new Promise(resolve => {
+        req.on('data', c => { size += c.length; if (size > 40e6 && !failed) { failed = true; req.destroy(); } });
+        req.pipe(out);
+        out.on('finish', resolve); out.on('error', () => { failed = true; resolve(); }); req.on('close', resolve);
+      });
+      if (failed) { try { fs.unlinkSync(target); } catch (e) { /* ignore */ } return json(res, 400, { error: 'Upload failed or over 40 MB' }); }
+      scanPhotos();
+      return json(res, 200, { ok: true, name: path.basename(target) });
+    }
+    if (method === 'DELETE') {
+      const abs = photoPath(new URL(req.url, 'http://x').searchParams.get('file'));
+      if (!abs) return json(res, 400, { error: 'Bad file' });
+      try { fs.unlinkSync(abs); } catch (e) { return json(res, 404, { error: 'Not found' }); }
+      scanPhotos();
+      return json(res, 200, { ok: true });
+    }
+  }
+
+  // ---- Displays ----
+  if (kind === 'displays') {
+    const d = id && byId(state.displays, id);
+    if (method === 'POST' && id && !action) {
+      const disp = d || ensureDisplay(slug(id) || id);
+      if (body.name !== undefined) disp.name = str(body.name);
+      if (body.layoutId !== undefined) { disp.layoutId = body.layoutId; if (disp.shuffle) disp.shuffle.enabled = false; }
+      if (body.sleep !== undefined) disp.sleep = !!body.sleep;
+      if (body.scheduleExempt !== undefined) disp.scheduleExempt = !!body.scheduleExempt;
+      if (body.muted !== undefined) disp.muted = !!body.muted;
+      if (body.volume !== undefined) disp.volume = Math.max(0, Math.min(100, parseInt(body.volume, 10) || 0));
+      if (body.shuffle) {
+        const s = disp.shuffle;
+        if (body.shuffle.enabled !== undefined) s.enabled = !!body.shuffle.enabled;
+        if (Array.isArray(body.shuffle.layouts)) s.layouts = body.shuffle.layouts.map(String);
+        if (body.shuffle.interval !== undefined) s.interval = Math.max(5, Math.min(86400, parseInt(body.shuffle.interval, 10) || 60));
+        if (body.shuffle.random !== undefined) s.random = !!body.shuffle.random;
+        s.index = 0; s.at = now;
+      }
+      return done();
+    }
+    if (method === 'DELETE' && d && !action) {
+      state.displays = state.displays.filter(x => x !== d);
+      delete state.wall.cells[d.id];
+      return done();
+    }
+    if (method === 'POST' && d && (action === 'identify' || action === 'reload')) {
+      clientsFor(d.id).forEach(c => send(c, action, { name: d.name, id: d.id }));
+      return json(res, 200, { ok: true, sent: clientsFor(d.id).length });
+    }
+    if (method === 'POST' && d && action === 'test-sound') {
+      clientsFor(d.id).forEach(c => send(c, 'testsound', { sound: body.sound || 'chime' }));
+      return json(res, 200, { ok: true, sent: clientsFor(d.id).length });
+    }
+    if (method === 'DELETE' && d && action === 'cast') { delete d.cast; return done(); }
+    if (method === 'POST' && d && action === 'next') {
+      if (d.shuffle && d.shuffle.enabled) { d.shuffle.index++; d.shuffle.at = now; }
+      return done();
+    }
+  }
+  if (kind === 'mute-all' && method === 'POST') {
+    for (const d of state.displays) d.muted = !!body.muted;
+    return done();
+  }
+  // ---- "Play on…": push a video / YouTube / Twitch / stream to some displays ----
+  if (kind === 'cast' && method === 'POST') {
+    const panel = cleanPanel(Object.assign({}, body.panel, { type: body.panel && body.panel.type === 'camera' ? 'camera' : 'media' }));
+    const ids = Array.isArray(body.displays) ? body.displays.map(String) : [];
+    for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
+    return done({ ok: true, sent: ids.length });
+  }
+  if (kind === 'videos' && method === 'GET') {
+    scanVideos();
+    return json(res, 200, { dir: videoIndex.dir, files: videoIndex.files, folders: videoIndex.folders, error: videoIndex.error, isDefault: videoIndex.dir === defaultVideosDir });
+  }
+  if (kind === 'sleep-all' && method === 'POST') {
+    for (const d of state.displays) d.sleep = !!body.sleep;
+    return done();
+  }
+
+  // ---- Layouts ----
+  if (kind === 'layouts') {
+    if (method === 'POST' && id === 'add-presets') {
+      let n = 0;
+      for (const l of presetLayouts()) if (!byId(state.layouts, l.id)) { state.layouts.push(l); n++; }
+      return done({ ok: true, added: n });
+    }
+    if (method === 'POST' && !id) {
+      const l = cleanLayout(body);
+      l.id = uniqueId(state.layouts, l.name);
+      state.layouts.push(l);
+      return done({ ok: true, id: l.id });
+    }
+    const l = id && byId(state.layouts, id);
+    if (!l) return json(res, 404, { error: 'No such layout' });
+    if (method === 'PUT') { Object.assign(l, cleanLayout(body)); return done(); }
+    if (method === 'DELETE') {
+      state.layouts = state.layouts.filter(x => x !== l);
+      for (const d of state.displays) {
+        if (d.layoutId === l.id) d.layoutId = state.layouts[0] ? state.layouts[0].id : null;
+        if (d.shuffle) d.shuffle.layouts = d.shuffle.layouts.filter(x => x !== l.id);
+      }
+      return done();
+    }
+  }
+
+  // ---- Timers ----
+  if (kind === 'timers') {
+    if (method === 'POST' && !id) {
+      const t = { id: uniqueId(state.timers, body.name || 'timer'), name: 'Timer', mode: 'countdown', duration: 600,
+        running: false, startedAt: 0, accumulated: 0, urgentAt: 30, color: 'red', sound: 'klaxon', flash: true, alertScope: 'showing' };
+      applyTimerFields(t, body);
+      state.timers.push(t);
+      return done({ ok: true, id: t.id });
+    }
+    const t = id && byId(state.timers, id);
+    if (!t) return json(res, 404, { error: 'No such timer' });
+    if (method === 'PUT') { applyTimerFields(t, body); return done(); }
+    if (method === 'DELETE') { state.timers = state.timers.filter(x => x !== t); return done(); }
+    if (method === 'POST' && action) {
+      if (action === 'start' && !t.running) { t.running = true; t.startedAt = now; }
+      else if (action === 'pause' && t.running) { t.accumulated = timerElapsed(t, now); t.running = false; }
+      else if (action === 'toggle') { if (t.running) { t.accumulated = timerElapsed(t, now); t.running = false; } else { t.running = true; t.startedAt = now; } }
+      else if (action === 'reset') { t.running = false; t.accumulated = 0; t.startedAt = 0; alerts = alerts.filter(a => a.source !== 'timer:' + t.id); }
+      else if (action === 'restart') { t.running = true; t.accumulated = 0; t.startedAt = now; }
+      else if (action === 'add') { const s = Number(body.seconds) || 0; t.accumulated += (t.mode === 'countdown' ? -s : s) * 1000; }
+      return done();
+    }
+  }
+
+  // ---- Alarms ----
+  if (kind === 'alarms') {
+    if (method === 'POST' && !id) {
+      const a = { id: uniqueId(state.alarms, body.label || 'alarm'), label: 'Alarm', time: '07:00', days: [], enabled: true,
+        sound: 'bell', color: 'amber', duration: 300, displays: [], snoozeUntil: 0 };
+      applyAlarmFields(a, body);
+      state.alarms.push(a);
+      return done({ ok: true, id: a.id });
+    }
+    const a = id && byId(state.alarms, id);
+    if (!a) return json(res, 404, { error: 'No such alarm' });
+    if (method === 'PUT') { applyAlarmFields(a, body); return done(); }
+    if (method === 'DELETE') { state.alarms = state.alarms.filter(x => x !== a); return done(); }
+    if (method === 'POST' && action === 'test') {
+      raiseAlert({ title: a.label || 'Alarm', sub: 'TEST', color: a.color, sound: a.sound, flash: true, displays: a.displays, until: now + 15000, source: 'alarm:' + a.id, alarmId: a.id });
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'POST' && action === 'snooze') {
+      a.snoozeUntil = now + (Number(body.minutes) || 9) * 60000;
+      alerts = alerts.filter(x => x.source !== 'alarm:' + a.id);
+      return done();
+    }
+    if (method === 'POST' && action === 'stop') {
+      a.snoozeUntil = 0;
+      alerts = alerts.filter(x => x.source !== 'alarm:' + a.id);
+      return done();
+    }
+  }
+
+  // ---- Alerts ----
+  if (kind === 'alerts') {
+    if (method === 'POST' && !id) {
+      const a = raiseAlert({ title: str(body.title || 'Alert', 60), sub: str(body.sub, 80), color: color(body.color), sound: sound(body.sound || 'chime'),
+        flash: body.flash !== false, displays: Array.isArray(body.displays) ? body.displays.map(String) : [],
+        until: now + Math.max(3, Math.min(3600, Number(body.seconds) || 20)) * 1000 });
+      return json(res, 200, { ok: true, id: a.id });
+    }
+    if (method === 'POST' && id === 'dismiss-all') { alerts = []; broadcast(); return json(res, 200, { ok: true }); }
+    if (method === 'DELETE' && id) { dismissAlert(id); return json(res, 200, { ok: true }); }
+  }
+
+  // ---- Task lists ----
+  if (kind === 'lists') {
+    if (method === 'POST' && !id) {
+      const l = { id: uniqueId(state.lists, body.name || 'list'), name: str(body.name || 'List'), items: [] };
+      state.lists.push(l);
+      return done({ ok: true, id: l.id });
+    }
+    const l = id && byId(state.lists, id);
+    if (!l) return json(res, 404, { error: 'No such list' });
+    if (method === 'PUT' && !action) { if (body.name !== undefined) l.name = str(body.name); return done(); }
+    if (method === 'DELETE' && !action) { state.lists = state.lists.filter(x => x !== l); return done(); }
+    if (action === 'items') {
+      if (method === 'POST' && !sub) {
+        const text = str(body.text, 120).trim();
+        if (!text) return json(res, 400, { error: 'Empty task' });
+        l.items.push({ id: rid(), text, done: false });
+        return done();
+      }
+      const it = sub && byId(l.items, sub);
+      if (!it) return json(res, 404, { error: 'No such task' });
+      if (method === 'PUT') { if (body.text !== undefined) it.text = str(body.text, 120); if (body.done !== undefined) it.done = !!body.done; return done(); }
+      if (method === 'DELETE') { l.items = l.items.filter(x => x !== it); return done(); }
+      if (method === 'POST' && parts[6] === 'move') {
+        const i = l.items.indexOf(it), j = i + (Number(body.dir) || 0);
+        if (j >= 0 && j < l.items.length) { l.items.splice(i, 1); l.items.splice(j, 0, it); }
+        return done();
+      }
+    }
+    if (method === 'POST' && action === 'clear-done') { l.items = l.items.filter(x => !x.done); return done(); }
+  }
+
+  // ---- Scenes ----
+  if (kind === 'scenes') {
+    if (method === 'POST' && !id) {
+      const assign = {};
+      for (const d of state.displays) assign[d.id] = d.layoutId;
+      const sc = { id: uniqueId(state.scenes, body.name || 'scene'), name: str(body.name || 'Scene'), assign };
+      state.scenes.push(sc);
+      return done({ ok: true, id: sc.id });
+    }
+    const sc = id && byId(state.scenes, id);
+    if (!sc) return json(res, 404, { error: 'No such scene' });
+    if (method === 'POST' && action === 'apply') {
+      for (const d of state.displays) if (sc.assign[d.id] && byId(state.layouts, sc.assign[d.id])) { d.layoutId = sc.assign[d.id]; if (d.shuffle) d.shuffle.enabled = false; }
+      return done();
+    }
+    if (method === 'DELETE') { state.scenes = state.scenes.filter(x => x !== sc); return done(); }
+  }
+
+  // ---- Wall map ----
+  if (kind === 'wall' && method === 'PUT') {
+    const w = state.wall;
+    w.cols = Math.max(1, Math.min(8, parseInt(body.cols, 10) || w.cols));
+    w.rows = Math.max(1, Math.min(6, parseInt(body.rows, 10) || w.rows));
+    if (body.orientation) w.orientation = body.orientation === 'portrait' ? 'portrait' : 'landscape';
+    if (body.gap !== undefined) w.gap = Math.max(0, Math.min(2, Number(body.gap) || 0));
+    if (body.cells && typeof body.cells === 'object') {
+      w.cells = {};
+      for (const [did, pos] of Object.entries(body.cells)) {
+        if (Array.isArray(pos) && pos[0] < w.cols && pos[1] < w.rows) w.cells[did] = [+pos[0], +pos[1]];
+      }
+    }
+    return done();
+  }
+
+  // ---- Screensaver ----
+  if (kind === 'screensaver' && method === 'PUT') {
+    const ss = state.screensaver;
+    const MODES = ['cycle', 'bigclock', 'marquee', 'bounce', 'radar', 'starfield', 'rain', 'wave', 'photowall', 'bigphoto', 'fps'];
+    if (body.album !== undefined) ss.album = str(body.album, 80).replace(/[\\/]/g, '');
+    if (body.photoInterval !== undefined) ss.photoInterval = Math.max(4, Math.min(600, parseInt(body.photoInterval, 10) || 12));
+    if (MODES.includes(body.mode)) ss.mode = body.mode;
+    if (body.text !== undefined) ss.text = str(body.text, 120);
+    if (body.color !== undefined) ss.color = color(body.color);
+    if (body.speed !== undefined) ss.speed = Math.max(0.2, Math.min(4, Number(body.speed) || 1));
+    if (body.auto) {
+      if (body.auto.enabled !== undefined) { ss.auto.enabled = !!body.auto.enabled; ss.lastEnd = now; }
+      if (body.auto.every !== undefined) ss.auto.every = Math.max(1, Math.min(1440, parseInt(body.auto.every, 10) || 30));
+      if (body.auto.duration !== undefined) ss.auto.duration = Math.max(10, Math.min(3600, parseInt(body.auto.duration, 10) || 60));
+    }
+    if (body.active !== undefined) {
+      ss.active = !!body.active;
+      if (ss.active) { ss.startedAt = now; ss.endAt = body.seconds ? now + Number(body.seconds) * 1000 : 0; }
+      else { ss.endAt = 0; ss.lastEnd = now; }
+    }
+    return done();
+  }
+
+  // ---- Settings ----
+  if (kind === 'settings' && method === 'PUT') {
+    if (body.dailyRefresh !== undefined) state.settings.dailyRefresh = !!body.dailyRefresh;
+    if (body.videosDir !== undefined) {
+      const dir = String(body.videosDir || '').trim();
+      if (dir) {
+        let ok = false; try { ok = fs.statSync(dir).isDirectory(); } catch (e) { /* missing */ }
+        if (!ok) return json(res, 400, { error: 'The server cannot see that folder: ' + dir });
+      }
+      state.settings.videosDir = dir;
+      setTimeout(scanVideos, 0);
+    }
+    if (body.timezone && validTz(body.timezone) && body.timezone !== 'EPOCH') state.settings.timezone = body.timezone;
+    if (body.schedule) {
+      const s = state.settings.schedule;
+      const hm = v => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+      if (body.schedule.enabled !== undefined) s.enabled = !!body.schedule.enabled;
+      if (hm(body.schedule.sleepAt)) s.sleepAt = body.schedule.sleepAt;
+      if (hm(body.schedule.wakeAt)) s.wakeAt = body.schedule.wakeAt;
+    }
+    return done();
+  }
+
+  json(res, 404, { error: 'Unknown endpoint' });
+}
+
+// Load saved state now that every helper above exists (migrations use cleanPanel)
+loadState();
+
+// ---------- Server ----------
+async function handler(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  const parts = p.split('/');
+
+  try {
+    if (p === '/') { res.writeHead(302, { Location: '/admin' }); return res.end(); }
+    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, serverNow: Date.now() });
+    if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
+    if (/^\/d\/[A-Za-z0-9_-]{1,40}\/?$/.test(p) || p === '/preview') return serveFile(res, 'display.html');
+    if (p === '/digital.ttf') return serveFile(res, 'digital.ttf', true);
+    if (p === '/warroom-ca.cer') {
+      // The certificate iPads install to trust the hub's HTTPS address (see README)
+      return fs.readFile(path.join(DATA_DIR, 'warroom-ca.cer'), (err, buf) => {
+        if (err) { res.writeHead(404); return res.end('HTTPS is not set up. Run install-windows.ps1 -Https on the server.'); }
+        res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="warroom-ca.cer"' });
+        res.end(buf);
+      });
+    }
+    if (p === '/favicon.ico') return serveFile(res, 'favicon.ico', true);
+    // Camera frames for the iPads: /cam/<id>.jpg?after=<server ms> waits (up to 5s) for a newer frame
+    let cm;
+    if ((cm = p.match(/^\/cam\/([\w-]+)\.jpg$/))) {
+      const rt = camWatch(cm[1]);
+      if (!rt) { res.writeHead(404); return res.end('No such camera'); }
+      const after = Number(url.searchParams.get('after')) || 0;
+      const reply = () => {
+        if (res.writableEnded) return;
+        if (!rt.frame) { res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); return res.end(rt.error || 'Starting camera…'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': rt.frame.length, 'Cache-Control': 'no-store', 'X-Frame-At': String(rt.frameAt) });
+        res.end(rt.frame);
+      };
+      if (rt.frame && rt.frameAt > after) return reply();
+      const t = setTimeout(() => { rt.waiters = rt.waiters.filter(f => f !== wake); reply(); }, rt.frame ? 5000 : 8000);
+      const wake = () => { clearTimeout(t); reply(); };
+      rt.waiters.push(wake);
+      return;
+    }
+    if ((cm = p.match(/^\/cam\/([\w-]+)\/status$/))) {
+      const rt = cams[cm[1]];
+      return json(res, 200, rt ? { running: rt.running, error: rt.error, fps: rt.fps, frameAt: rt.frameAt } : { running: false });
+    }
+    if (p.startsWith('/video/')) {
+      let rel; try { rel = decodeURIComponent(p.slice(7)); } catch (e) { rel = ''; }
+      const abs = videoPath(rel);
+      if (!abs) { res.writeHead(404); return res.end(); }
+      return serveVideo(req, res, abs);
+    }
+    if (p.startsWith('/photo/')) {
+      let rel; try { rel = decodeURIComponent(p.slice(7)); } catch (e) { rel = ''; }
+      const abs = photoPath(rel);
+      if (!abs) { res.writeHead(404); return res.end(); }
+      return fs.stat(abs, (err, st) => {
+        if (err) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': PHOTO_EXT[path.extname(abs).toLowerCase()], 'Content-Length': st.size, 'Cache-Control': 'public, max-age=604800' });
+        fs.createReadStream(abs).pipe(res);
+      });
+    }
+    if (/^\/[a-z]+\.(js|css|png|svg|ico)$/.test(p)) return serveFile(res, p.slice(1));
+
+    if (p === '/events') {
+      const q = url.searchParams;
+      const preview = q.get('preview');
+      const id = slug(q.get('id') || '');
+      if (!preview && !id) { res.writeHead(400); return res.end('id required'); }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+      res.write('retry: 3000\n\n');
+      res.write(':' + ' '.repeat(2048) + '\n\n'); // old Safari buffers small SSE responses
+      req.socket.setKeepAlive(true, 10000);
+      req.socket.setNoDelay(true);
+      const client = { seq: ++clientSeq, id, preview, res };
+      if (preview && q.get('saver')) {
+        client.previewSaver = q.get('saver');
+        client.previewCell = { col: +q.get('col') || 0, row: +q.get('row') || 0, id: 'p' + q.get('col') + q.get('row') };
+      }
+      if (!preview) {
+        const d = ensureDisplay(id);
+        d.lastSeen = Date.now();
+        d.info = { ua: String(req.headers['user-agent'] || '').slice(0, 200), ip: req.socket.remoteAddress,
+          screen: String(q.get('screen') || '').slice(0, 20) };
+        saveState();
+      }
+      clients.add(client);
+      pushConfig(client);
+      req.on('close', () => {
+        clients.delete(client);
+        if (!preview) { const d = byId(state.displays, id); if (d) { d.lastSeen = Date.now(); saveState(); } }
+      });
+      return;
+    }
+
+    if (parts[1] === 'api') return await api(req, res, parts);
+
+    res.writeHead(404); res.end('Not found');
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) json(res, 500, { error: String(e.message || e) });
+  }
+}
+const server = http.createServer(handler);
+server.keepAliveTimeout = 65000;
+server.requestTimeout = 0; // SSE connections stay open indefinitely
+
+// Optional HTTPS listener (needed only for Twitch, which refuses to play on http pages).
+// The Windows installer's -Https switch creates data\https.pfx and the CA file iPads trust.
+const HTTPS_PORT = parseInt(process.env.HTTPS_PORT || '8443', 10);
+const PFX = path.join(DATA_DIR, 'https.pfx');
+let httpsInfo = null;
+if (fs.existsSync(PFX)) {
+  try {
+    const secure = require('https').createServer({ pfx: fs.readFileSync(PFX), passphrase: process.env.HTTPS_PASSPHRASE || 'warroom' }, handler);
+    secure.keepAliveTimeout = 65000; secure.requestTimeout = 0;
+    secure.listen(HTTPS_PORT, HOST, () => console.log(`  https:    https://<this-machine>:${HTTPS_PORT}/d/1 (for Twitch)`));
+    httpsInfo = { port: HTTPS_PORT };
+  } catch (e) { console.log('[https] could not start:', e.message); }
+}
+
+server.listen(PORT, HOST, () => {
+  console.log(`War Room Hub v${VERSION} on http://${HOST}:${PORT}`);
+  console.log(`  admin:    http://<this-machine>:${PORT}/admin`);
+  console.log(`  displays: http://<this-machine>:${PORT}/d/1 ... /d/6`);
+  console.log(`  photos:   ${PHOTOS_DIR}`);
+  console.log(`  videos:   ${videosDir()}`);
+  if (ADMIN_PIN) console.log('  admin PIN is set');
+});
+
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+  clearTimeout(saveTimer);
+  try { writeStateNow(); } catch (e) { /* ignore */ }
+  process.exit(0);
+});

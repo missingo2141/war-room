@@ -1,0 +1,12 @@
+services:
+  war-room:
+    build: .
+    container_name: war-room
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - TZ=Australia/Sydney
+      # - ADMIN_PIN=1234        # uncomment to require a PIN for the admin page
+    volumes:
+      - ./data:/data

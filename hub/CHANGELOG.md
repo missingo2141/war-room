@@ -1,0 +1,28 @@
+# War Room Hub — changelog
+
+The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
+
+## 1.5.0 — 2026-12-01
+- **Cameras:** Bambu Lab printers (P1/A1 built in, X1/H2 via ffmpeg), UniFi Protect (API key snapshots or RTSP), and any RTSP, MJPEG or snapshot camera. New Camera panel, and cameras in **Play on…**.
+- **Updates:** an Update button in the header with a badge when a new version is on GitHub. You can choose which branch to update from, and failures say why.
+- **Version numbers** everywhere, plus this changelog.
+- **New icon:** a red LED "W" for the browser tab and the iPad home screen.
+
+## 1.4.0 — 2026-12-01
+- Sounds rebuilt: they play in silent mode, with per-display volume, Test sound, and "sound ready / tap this iPad" status.
+- Videos from a server folder, YouTube, Twitch (with optional HTTPS mode), stream URLs; **Play on…**.
+- Live wall previews in the admin; mute / volume per display.
+
+## 1.3.0 — 2026-11-30
+- Weather v2 (°C/°F/both, icons, high/low, forecast); date options on clocks.
+- Screensavers: photo wall, big picture, retro FPS.
+- Updates from GitHub (`update.ps1`, nightly option).
+
+## 1.2.0 — 2026-11-30
+- City/country timezone search; per-display **Customise**; photo slideshow.
+
+## 1.1.0 — 2026-11-30
+- Countdown, age, alarm, tasks, analog, today, progress, weather panels; alerts; shuffle; wall map and screensavers.
+
+## 1.0.0 — 2026-11-30
+- First release: server, iPad display page, admin, Windows installer.

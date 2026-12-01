@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>War Room</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Status bar: see-through over a black strip. Plain "black" is ignored by some iOS versions (white bar). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-title" content="War Room">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="shortcut icon" href="/favicon.ico">
+<link rel="stylesheet" href="/display.css">
+</head>
+<body>
+<div id="board"></div>
+<canvas id="saver"></canvas>
+<div id="boot">CONNECTING</div>
+<div id="sleep"></div>
+<div id="alert"><div id="alert-tint"></div><div id="alert-title"></div><div id="alert-sub"></div><div id="alert-hint">TAP TO DISMISS</div></div>
+<div id="ident"><div id="ident-id"></div><div id="ident-name"></div></div>
+<div id="status"></div>
+<div id="mute">TAP FOR SOUND</div>
+<div id="testsnd">&#128266; TEST SOUND</div>
+<script src="/display.js"></script>
+</body>
+</html>
