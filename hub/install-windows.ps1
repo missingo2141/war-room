@@ -119,6 +119,36 @@ if ($node) {
   Say "Node.js installed: $(& $node --version)" Green
 }
 
+# ---------- Optional ffmpeg (turns RTSP camera streams into pictures the iPads can show) ----------
+# Downloaded before the hub is stopped, so the wall keeps running meanwhile.
+$ffExe = "$InstallDir\bin\ffmpeg.exe"
+if ($Ffmpeg -and -not (Test-Path $ffExe)) {
+  Say 'Downloading ffmpeg (about 150 MB)'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $ffTmp = Join-Path $env:TEMP ('ffmpeg-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $ffTmp | Out-Null
+  $ffZip = "$ffTmp\ff.zip"
+  $sources = @('https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip',
+               'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip')
+  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  foreach ($src in $sources) {
+    Write-Host "  from $src"
+    # curl.exe (built into Windows) is fast and shows progress; Invoke-WebRequest is the fallback
+    if (Test-Path $curl) { & $curl -L --fail --progress-bar --connect-timeout 20 -o $ffZip $src }
+    else { $ProgressPreference = 'SilentlyContinue'; try { Invoke-WebRequest -UseBasicParsing $src -OutFile $ffZip } catch { } }
+    if ((Test-Path $ffZip) -and (Get-Item $ffZip).Length -gt 10MB) { break }
+    Remove-Item $ffZip -ErrorAction SilentlyContinue
+  }
+  if (-not (Test-Path $ffZip)) { throw 'Could not download ffmpeg; the hub works without it except for RTSP cameras.' }
+  Expand-Archive -Path $ffZip -DestinationPath $ffTmp -Force
+  $found = Get-ChildItem -Path $ffTmp -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1
+  if (-not $found) { throw 'ffmpeg.exe not found in the download' }
+  New-Item -ItemType Directory -Force -Path "$InstallDir\bin" | Out-Null
+  Copy-Item $found.FullName $ffExe -Force
+  Remove-Item $ffTmp -Recurse -Force -ErrorAction SilentlyContinue
+  Say "ffmpeg installed: $ffExe" Green
+}
+
 # ---------- 2. Copy files (keep existing data) ----------
 Say "Installing to $InstallDir"
 Stop-Hub
@@ -155,24 +185,6 @@ goto loop
 # Keep the log from growing forever: trim it on each install
 $log = "$InstallDir\data\hub.log"
 if ((Test-Path $log) -and (Get-Item $log).Length -gt 5MB) { Remove-Item $log }
-
-# ---------- Optional ffmpeg (turns RTSP camera streams into pictures the iPads can show) ----------
-$ffExe = "$InstallDir\bin\ffmpeg.exe"
-if ($Ffmpeg -and -not (Test-Path $ffExe)) {
-  Say 'Downloading ffmpeg (about 100 MB)'
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $ProgressPreference = 'SilentlyContinue'
-  $ffTmp = Join-Path $env:TEMP ('ffmpeg-' + [guid]::NewGuid().ToString('N'))
-  New-Item -ItemType Directory -Path $ffTmp | Out-Null
-  Invoke-WebRequest -UseBasicParsing 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile "$ffTmp\ff.zip"
-  Expand-Archive -Path "$ffTmp\ff.zip" -DestinationPath $ffTmp -Force
-  $found = Get-ChildItem -Path $ffTmp -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1
-  if (-not $found) { throw 'ffmpeg.exe not found in the download' }
-  New-Item -ItemType Directory -Force -Path "$InstallDir\bin" | Out-Null
-  Copy-Item $found.FullName $ffExe -Force
-  Remove-Item $ffTmp -Recurse -Force -ErrorAction SilentlyContinue
-  Say "ffmpeg installed: $ffExe" Green
-}
 
 # ---------- Optional HTTPS (Twitch only plays on https pages) ----------
 # A small private certificate authority signs a certificate for this server's

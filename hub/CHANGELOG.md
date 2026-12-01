@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.5.1 — 2026-12-01
+- Installer: `-Ffmpeg` now downloads from GitHub with a progress bar (gyan.dev as a fallback), before the hub is stopped, so the wall stays up while it downloads.
+
 ## 1.5.0 — 2026-12-01
 - **Cameras:** Bambu Lab printers (P1/A1 built in, X1/H2 via ffmpeg), UniFi Protect (API key snapshots or RTSP), and any RTSP, MJPEG or snapshot camera. New Camera panel, and cameras in **Play on…**.
 - **Updates:** an Update button in the header with a badge when a new version is on GitHub. You can choose which branch to update from, and failures say why.
