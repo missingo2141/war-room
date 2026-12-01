@@ -155,7 +155,7 @@
       <button class="small" onclick="sleepAll(true)">Sleep all</button>
       <button class="small" onclick="sleepAll(false)">Wake all</button>
       <button class="small" onclick="addDisplay()">+ Add display</button>
-      <button class="small go" id="demo-btn" onclick="demoDialog()">✨ Demo mode</button>
+      <button class="small go" id="demo-btn" onclick="demoDialog()">✨ Demo reel</button>
     </h2>
     <div class="demobar" id="demo-bar" style="display:none">✨ <b>Demo running</b> <span class="muted">now showing:</span> <span id="demo-step"></span><span class="grow"></span><button class="small danger" onclick="stopDemo()">⏹ Stop demo</button></div>
     <div class="dispwrap">
@@ -1512,16 +1512,17 @@ function collapseAll(close){
 
 // ---------------- Demo mode ----------------
 function demoDialog(){
-  $('#dlg').innerHTML = `<h2>✨ Demo mode <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
-    <p class="muted">Runs a show across the whole wall until you stop it: world clocks, a dashboard, your own layouts, a countdown timer hitting zero, an alarm going off, then a few screensavers (different ones each lap).
-    It doesn't change any of your layouts, timers or alarms; when you stop it every iPad goes straight back to what it was showing.</p>
-    <div class="row"><label class="f">Each scene lasts<select id="dm-sec">${[[10,'10 seconds'],[15,'15 seconds'],[20,'20 seconds'],[30,'30 seconds'],[60,'1 minute']].map(([v,n]) => `<option value="${v}" ${v===15?'selected':''}>${n}</option>`).join('')}</select></label>
-      <label class="row muted"><input type="checkbox" id="dm-sound" checked> play the alarm and timer sounds</label></div>
-    <div class="row"><button class="primary" onclick="startDemo()">▶ Start demo</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  $('#dlg').innerHTML = `<h2>✨ Demo reel <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <p class="muted">A fast, roughly one-minute show across the wall: world clocks, a dashboard, your layouts, a timer running out, an alarm ringing, then every screensaver a few seconds each.
+    Nothing you've saved is changed, and when it ends every iPad goes back to what it was showing.</p>
+    <div class="row"><label class="row muted"><input type="checkbox" id="dm-sound" checked> play the alarm and timer sounds</label>
+      <label class="row muted"><input type="checkbox" id="dm-loop"> keep looping until I stop it</label></div>
+    <div class="row"><button class="primary" onclick="startDemo()">▶ Play reel</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
   $('#dlg').showModal();
 }
 async function startDemo(){
-  await act('POST', 'demo/start', { seconds: +$('#dm-sec').value, sound: $('#dm-sound').checked }, 'Demo running on the wall');
+  await act('POST', 'demo/start', { loop: $('#dm-loop').checked, sound: $('#dm-sound').checked }, 'Demo reel playing on the wall');
+  demoPoll();
   $('#dlg').close();
 }
 async function stopDemo(){ await act('POST', 'demo/stop', null, 'Demo stopped'); }
@@ -1529,7 +1530,14 @@ function renderDemo(){
   const d = S.demo || {}, el = $('#demo-bar'); if (!el) return;
   el.style.display = d.active ? '' : 'none';
   $('#demo-btn').style.display = d.active ? 'none' : '';
-  if (d.active) $('#demo-step').textContent = d.step || '';
+  if (d.active) demoPoll();
+  if (d.active) $('#demo-step').textContent = (d.step || '') + (d.of ? `  (${d.n}/${d.of}${d.loop ? ', looping' : ', ~' + d.length + 's'})` : '');
+}
+// scenes change every few seconds, so follow along faster than the normal refresh while it plays
+let demoPollT = null;
+function demoPoll(){
+  clearTimeout(demoPollT);
+  demoPollT = setTimeout(async () => { try { await load(); } catch (e) {} if (S.demo && S.demo.active) demoPoll(); }, 1000);
 }
 
 // ---------------- Live bits ----------------

@@ -30,8 +30,8 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
-## Demo mode
-Displays → **✨ Demo mode** runs a self-playing show on every iPad until you press **Stop demo**: clocks, a dashboard, your layouts, a timer running out, an alarm ringing and a few wall screensavers. Nothing you've saved is changed.
+## Demo reel
+Displays → **✨ Demo reel** plays a fast, roughly one-minute show on every iPad: clocks, a dashboard, your layouts, a timer running out, an alarm ringing, then every wall screensaver for a few seconds each. It plays once and returns the wall to normal (tick *keep looping* to repeat until **Stop demo**). Nothing you've saved is changed.
 
 ## Streams (YouTube & Twitch)
 Admin → **Streams** → + Add stream. Paste a YouTube link (video, live or playlist), a Twitch channel name, or an MP4/HLS stream address, then **▶ Play on…** to pick screens. Press Stop on a display's card to go back to its layout.
