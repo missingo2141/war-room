@@ -1196,11 +1196,11 @@
     var T = real * (sv.speed || 1);
     var mode = sv.mode;
     if (mode === 'cycle' || !SAVERS[mode]) {
-      var cyc = MODES.concat(['fps']).concat(sv.photos && sv.photos.length ? ['photowall', 'bigphoto'] : []);
+      var cyc = MODES.concat(['fps', 'fireplace']).concat(sv.photos && sv.photos.length ? ['photowall', 'bigphoto'] : []);
       mode = cyc[Math.floor(Math.max(0, real) / 40) % cyc.length];
     }
     // photos change slowly and the 3D view is heavy: draw those less often
-    saverGap = mode === 'photowall' || mode === 'bigphoto' ? 80 : mode === 'fps' ? 50 : 32;
+    saverGap = mode === 'photowall' || mode === 'bigphoto' ? (cfg.saver.photo ? 500 : 80) : mode === 'fps' || mode === 'xmas' ? 50 : mode === 'fireplace' ? 40 : 32;
     G.T = T; G.real = real; G.s = s; G.colr = colorOf(sv.color); G.text = sv.text || 'WAR ROOM';
     SAVERS[mode](c, G);
     c.restore();
@@ -1390,6 +1390,12 @@
   };
   // One photo spread across the whole wall (each iPad shows its piece)
   SAVERS.bigphoto = function (c, G) {
+    if (cfg.saver.photo) { // one chosen picture across all the screens
+      var img = getPhoto(cfg.saver.photo);
+      if (img) drawCover(c, img, 0, 0, G.W, G.H, 1);
+      else noPhotos(c, G);
+      return;
+    }
     var list = cfg.saver.photos || [];
     if (!list.length) return noPhotos(c, G);
     var P = cfg.saver.photoInterval || 12, tt = Math.max(0, G.real);
@@ -1583,6 +1589,159 @@
       glow(c, 'rgba(255,40,20,0.7)', 10); c.fillText(cl[1], cxp, hy + hudH * 0.44); c.shadowBlur = 0;
       c.font = 'bold ' + (hudH * 0.15) + 'px "Helvetica Neue", Arial, sans-serif'; c.fillStyle = '#d8d8d8';
       c.fillText(cl[0], cxp, hy + hudH * 0.78);
+    });
+  };
+
+  // ---------- Christmas tree (one tree across the whole wall) ----------
+  var XMAS_LIGHTS = ['#ff4040', '#ffd23f', '#4fb6ff', '#ff7bd5', '#9dff7a', '#ffffff'];
+  function xmasHalfWidth(v, tw) { return tw * 0.5 * (0.08 + 0.92 * v); } // tree half-width at height fraction v (0 = top)
+  SAVERS.xmas = function (c, G) {
+    var W = G.W, H = G.H, T = G.real, i;
+    var sky = c.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#040817'); sky.addColorStop(1, '#0d1b38');
+    c.fillStyle = sky; c.fillRect(G.x0, G.y0, G.cw, G.ch);
+    var top = H * 0.07, bottom = H * 0.86, th = bottom - top, tw = Math.min(W * 0.96, th * 0.86), cx = W / 2;
+    // snowy ground
+    c.fillStyle = '#d8e4f3';
+    c.beginPath(); c.moveTo(0, H * 0.9); c.quadraticCurveTo(W / 2, H * 0.84, W, H * 0.9); c.lineTo(W, H); c.lineTo(0, H); c.fill();
+    // trunk
+    c.fillStyle = '#4a2b16'; c.fillRect(cx - tw * 0.06, bottom - th * 0.02, tw * 0.12, th * 0.09);
+    // five tiers, back to front, each with a scalloped bottom edge
+    for (var t = 0; t < 5; t++) {
+      var ty0 = top + th * t * 0.16, ty1 = top + th * (0.3 + t * 0.175), hw = xmasHalfWidth((ty1 - top) / th, tw);
+      var g = c.createLinearGradient(0, ty0, 0, ty1);
+      g.addColorStop(0, '#1f7a3a'); g.addColorStop(1, '#0c4a22');
+      c.fillStyle = g;
+      c.beginPath(); c.moveTo(cx, ty0);
+      c.lineTo(cx + hw, ty1);
+      for (var sc = 6; sc > 0; sc--) { var sx = cx - hw + (sc / 6) * 2 * hw; c.quadraticCurveTo(sx - hw / 6, ty1 + th * 0.035, sx - hw / 3, ty1); }
+      c.closePath(); c.fill();
+    }
+    // gold garland swags
+    c.strokeStyle = 'rgba(255,210,90,0.85)'; c.lineWidth = W * 0.006;
+    for (var s2 = 0; s2 < 4; s2++) {
+      var gy = top + th * (0.24 + s2 * 0.17), ghw = xmasHalfWidth((gy - top) / th, tw) * 0.85;
+      c.beginPath(); c.moveTo(cx - ghw, gy - th * 0.03); c.quadraticCurveTo(cx, gy + th * 0.05, cx + ghw, gy - th * 0.03); c.stroke();
+    }
+    // baubles
+    for (i = 0; i < 26; i++) {
+      var bv = 0.15 + 0.8 * rnd(i + 900), by = top + th * bv, bx = cx + (rnd(i + 950) * 2 - 1) * xmasHalfWidth(bv, tw) * 0.8, br = W * 0.017;
+      c.fillStyle = XMAS_LIGHTS[i % 5];
+      c.beginPath(); c.arc(bx, by, br, 0, Math.PI * 2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.55)'; c.beginPath(); c.arc(bx - br * 0.35, by - br * 0.35, br * 0.3, 0, Math.PI * 2); c.fill();
+    }
+    // twinkling lights (a soft halo, then the bulb: cheaper than shadow blur on old iPads)
+    for (i = 0; i < 110; i++) {
+      var v = 0.1 + 0.88 * rnd(i), ly = top + th * v, lx = cx + (rnd(i + 300) * 2 - 1) * xmasHalfWidth(v, tw) * 0.9;
+      if (lx < G.x0 - 30 || lx > G.x0 + G.cw + 30 || ly < G.y0 - 30 || ly > G.y0 + G.ch + 30) continue;
+      var tw2 = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(T * (1.2 + rnd(i + 600) * 3) + i * 2.1)), col = XMAS_LIGHTS[i % XMAS_LIGHTS.length], r = W * 0.007;
+      c.globalAlpha = 0.25 * tw2; c.fillStyle = col; c.beginPath(); c.arc(lx, ly, r * 3.2, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = 0.4 + 0.6 * tw2; c.beginPath(); c.arc(lx, ly, r, 0, Math.PI * 2); c.fill();
+    }
+    c.globalAlpha = 1;
+    // star on top, gently pulsing
+    var pulse = 0.85 + 0.15 * Math.sin(T * 2.2), sr = W * 0.13 * pulse;
+    c.globalCompositeOperation = 'lighter';
+    c.fillStyle = 'rgba(255,200,80,0.16)'; c.beginPath(); c.arc(cx, top, sr * 1.9, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(255,200,80,0.14)'; c.beginPath(); c.arc(cx, top, sr * 1.2, 0, Math.PI * 2); c.fill();
+    c.globalCompositeOperation = 'source-over';
+    c.fillStyle = '#ffd84a';
+    c.beginPath();
+    for (var k = 0; k < 10; k++) { var a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? sr * 0.45 : sr; c.lineTo(cx + Math.cos(a) * rr, top + Math.sin(a) * rr); }
+    c.closePath(); c.fill();
+    // presents
+    var gifts = [[-0.34, 0.07, '#d62828', '#ffd23f'], [-0.2, 0.05, '#2a6fdb', '#ffffff'], [0.22, 0.06, '#7b2cbf', '#9dff7a'], [0.36, 0.045, '#e07a1f', '#ffffff']];
+    each(gifts, function (gf) {
+      var gw = W * gf[1] * 1.6, gh = W * gf[1], gx = cx + W * gf[0] - gw / 2, gy2 = H * 0.9 - gh;
+      c.fillStyle = gf[2]; c.fillRect(gx, gy2, gw, gh);
+      c.fillStyle = gf[3]; c.fillRect(gx + gw * 0.44, gy2, gw * 0.12, gh); c.fillRect(gx, gy2 + gh * 0.42, gw, gh * 0.14);
+    });
+    // falling snow across every screen
+    c.fillStyle = 'rgba(255,255,255,0.85)';
+    for (i = 0; i < 220; i++) {
+      var spd = H * (0.025 + rnd(i + 70) * 0.05), fy = ((rnd(i + 50) * (H + 40)) + T * spd) % (H + 40) - 20;
+      var fx = rnd(i + 20) * W + Math.sin(T * 0.6 + i) * W * 0.015, fr = W * (0.002 + rnd(i + 90) * 0.004);
+      if (fx < G.x0 - 5 || fx > G.x0 + G.cw + 5 || fy < G.y0 - 5 || fy > G.y0 + G.ch + 5) continue;
+      c.beginPath(); c.arc(fx, fy, fr, 0, Math.PI * 2); c.fill();
+    }
+  };
+
+  // ---------- Fireplace (bricks, mantel with a clock, a fire across the lower screens) ----------
+  SAVERS.fireplace = function (c, G) {
+    var W = G.W, H = G.H, T = G.real, i;
+    var fx0 = W * 0.16, fx1 = W * 0.84, fy0 = H * 0.44, fy1 = H * 0.9, fcx = W / 2;
+    var flick = 0.8 + 0.1 * Math.sin(T * 7.3) + 0.07 * Math.sin(T * 13.1 + 1) + 0.05 * Math.sin(T * 3.1);
+    // brick wall (only the bricks this screen can see)
+    c.fillStyle = '#24120c'; c.fillRect(G.x0, G.y0, G.cw, G.ch);
+    var bh = H / 24, bw = bh * 2.3;
+    for (var row = Math.floor(G.y0 / bh); row * bh < G.y0 + G.ch; row++) {
+      var off = (row % 2) * bw / 2;
+      for (var col = Math.floor((G.x0 - off) / bw) - 1; col * bw + off < G.x0 + G.cw; col++) {
+        var n = rnd(row * 97 + col * 13) * 30;
+        c.fillStyle = 'rgb(' + Math.round(105 + n) + ',' + Math.round(42 + n / 2) + ',' + Math.round(30 + n / 3) + ')';
+        c.fillRect(col * bw + off + bw * 0.04, row * bh + bh * 0.08, bw * 0.92, bh * 0.84);
+      }
+    }
+    // warm firelight spilling over the bricks
+    var light = c.createRadialGradient(fcx, fy1, H * 0.05, fcx, fy1 - H * 0.1, H * 0.85);
+    light.addColorStop(0, 'rgba(255,140,40,' + (0.45 * flick) + ')'); light.addColorStop(1, 'rgba(255,90,20,0)');
+    c.fillStyle = light; c.fillRect(G.x0, G.y0, G.cw, G.ch);
+    // stone surround and hearth
+    c.fillStyle = '#8f8578'; c.fillRect(fx0 - W * 0.05, fy0 - H * 0.035, (fx1 - fx0) + W * 0.1, (fy1 - fy0) + H * 0.035);
+    c.fillStyle = '#7a7166'; c.fillRect(fx0 - W * 0.09, fy1, (fx1 - fx0) + W * 0.18, H * 0.05);
+    // mantel
+    c.fillStyle = '#5a3418'; c.fillRect(W * 0.08, fy0 - H * 0.075, W * 0.84, H * 0.04);
+    c.fillStyle = '#7a4a24'; c.fillRect(W * 0.08, fy0 - H * 0.075, W * 0.84, H * 0.008);
+    // a clock above the mantel, in the warm LED style
+    var d = zoned(homeTz(), now()), tm = pad2(d.getUTCHours()) + (d.getUTCSeconds() % 2 ? ' ' : ':') + pad2(d.getUTCMinutes());
+    c.font = (H * 0.15) + 'px digital, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = 'rgba(255,150,60,0.1)'; c.fillText('88:88', fcx, H * 0.2);
+    c.fillStyle = '#ffb35c'; c.fillText(tm, fcx, H * 0.2);
+    // firebox
+    var box = c.createLinearGradient(0, fy0, 0, fy1);
+    box.addColorStop(0, '#050202'); box.addColorStop(1, 'rgb(' + Math.round(70 * flick) + ',15,5)');
+    c.fillStyle = box; c.fillRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
+    var base = fy1 - H * 0.06, fw = fx1 - fx0;
+    // flames: three layers of swaying tongues, added together so they glow
+    c.save();
+    c.beginPath(); c.rect(fx0, fy0, fw, fy1 - fy0); c.clip();
+    c.globalCompositeOperation = 'lighter';
+    var bg = c.createRadialGradient(fcx, base, 0, fcx, base, fw * 0.5);
+    bg.addColorStop(0, 'rgba(255,150,40,' + (0.5 * flick) + ')'); bg.addColorStop(1, 'rgba(255,60,10,0)');
+    c.fillStyle = bg; c.fillRect(fx0, fy0, fw, fy1 - fy0);
+    var layers = [[22, 1.0, 'rgba(200,40,10,0.55)', 'rgba(200,40,10,0)'], [18, 0.75, 'rgba(255,120,20,0.6)', 'rgba(255,100,10,0)'], [14, 0.45, 'rgba(255,230,150,0.75)', 'rgba(255,200,80,0)']];
+    each(layers, function (L, li) {
+      var K = L[0];
+      for (var k = 0; k < K; k++) {
+        var u = (k + 0.5) / K, centre = 1 - Math.abs(u - 0.5) * 1.5;
+        var hgt = (fy1 - fy0) * L[1] * (0.45 + 0.8 * centre) * (0.7 + 0.18 * Math.sin(T * (3 + rnd(k + li * 40) * 4) + k * 1.7) + 0.12 * Math.sin(T * 9.7 + k));
+        var x = fx0 + fw * (0.08 + 0.84 * u), half = fw / K * (1.1 - li * 0.15), sway = Math.sin(T * 2.3 + k * 0.9 + li) * half * 0.8;
+        var gr = c.createLinearGradient(0, base, 0, base - hgt);
+        gr.addColorStop(0, L[2]); gr.addColorStop(1, L[3]);
+        c.fillStyle = gr;
+        c.beginPath(); c.moveTo(x - half, base);
+        c.quadraticCurveTo(x - half * 0.6 + sway * 0.3, base - hgt * 0.55, x + sway, base - hgt);
+        c.quadraticCurveTo(x + half * 0.6 + sway * 0.3, base - hgt * 0.55, x + half, base);
+        c.closePath(); c.fill();
+      }
+    });
+    // embers drifting up
+    for (i = 0; i < 45; i++) {
+      var range = (fy1 - fy0) * 0.95, ey = base - ((T * (0.08 + rnd(i) * 0.12) * H + rnd(i + 5) * range) % range);
+      var ex = fx0 + fw * (0.15 + 0.7 * rnd(i + 11)) + Math.sin(T * 1.3 + i) * fw * 0.03, life = (base - ey) / range;
+      c.fillStyle = 'rgba(255,' + Math.round(160 - 80 * life) + ',40,' + (0.9 * (1 - life)) + ')';
+      c.fillRect(ex, ey, W * 0.004, W * 0.004);
+    }
+    c.restore();
+    // logs with glowing cracks
+    var logs = [[0.18, 0.62, -0.06], [0.38, 0.84, 0.05], [0.28, 0.72, 0.0]];
+    each(logs, function (lg, li) {
+      var lx0 = fx0 + fw * lg[0], lx1 = fx0 + fw * lg[1], ly = fy1 - H * (0.03 + li * 0.012);
+      c.save(); c.translate((lx0 + lx1) / 2, ly); c.rotate(lg[2]);
+      c.fillStyle = '#3b2010'; c.fillRect(-(lx1 - lx0) / 2, -H * 0.018, lx1 - lx0, H * 0.036);
+      c.fillStyle = 'rgba(255,' + Math.round(90 + 60 * flick) + ',20,' + (0.55 + 0.35 * Math.sin(T * 5 + li)) + ')';
+      c.fillRect(-(lx1 - lx0) * 0.3, -H * 0.002, (lx1 - lx0) * 0.5, H * 0.004);
+      c.restore();
     });
   };
 

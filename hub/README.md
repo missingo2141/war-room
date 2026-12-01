@@ -30,6 +30,11 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
+## Streams (YouTube & Twitch)
+Admin → **Streams** → + Add stream. Paste a YouTube link (video, live or playlist), a Twitch channel name, or an MP4/HLS stream address, then **▶ Play on…** to pick screens. Press Stop on a display's card to go back to its layout.
+- YouTube plays in YouTube's embedded player and starts muted (iOS rule); tap the iPad for sound. A few videos block embedding.
+- Twitch only allows its player on **https://** pages, so it needs the hub installed with `-Https` and the iPads using the https address.
+
 ## Cameras
 
 The hub server turns each camera into a stream of pictures for the iPads. A camera only runs while a screen or the admin is showing it, and stops 20 seconds after nobody is looking.

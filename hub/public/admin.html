@@ -123,7 +123,7 @@
   <h1>WAR ROOM</h1><span class="ver" id="hdr-ver" title="Hub version (see CHANGELOG.md)"></span>
   <nav>
     <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
-    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#streams">Streams</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
   </nav>
   <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
@@ -198,6 +198,11 @@
     </div>
   </section>
 
+  <section id="streams">
+    <h2>Streams — YouTube &amp; Twitch <span class="spacer"></span><button class="small" onclick="editStream()">+ Add stream</button></h2>
+    <div id="stream-list"></div>
+  </section>
+
   <section id="cameras">
     <h2>Cameras <span class="spacer"></span><button class="small" onclick="editCamera()">+ Add camera</button></h2>
     <p class="muted" style="margin-top:-6px">Bambu Lab printers, UniFi Protect, or any RTSP / MJPEG / snapshot camera. Show one with <b>▶ Play on…</b>, or add a Camera panel to a layout (four cameras fit a 2-column grid).</p>
@@ -229,11 +234,13 @@
             <option value="bounce">Bouncing logo</option><option value="radar">Radar sweep</option><option value="starfield">Warp starfield</option>
             <option value="rain">Digital rain</option><option value="wave">Colour waves</option>
             <option value="photowall">Photo wall (a different photo per screen)</option><option value="bigphoto">Big picture (one photo across the wall)</option>
-            <option value="fps">Retro FPS (Doom-style walk-through)</option></select></label>
+            <option value="fps">Retro FPS (Doom-style walk-through)</option>
+            <option value="xmas">Christmas tree</option><option value="fireplace">Fireplace</option></select></label>
           <label class="f">Colour<select id="s-color"></select></label>
           <label class="f">Speed<input type="number" id="s-speed" min="0.2" max="4" step="0.1" style="width:70px"></label>
         </div>
         <div class="row"><label class="f grow">Ticker / logo text<input id="s-text"></label></div>
+        <div class="row"><label class="f grow">Big picture shows<select id="s-photo"></select></label></div>
         <div class="row"><label class="f grow">Photos from<select id="s-album"></select></label>
           <label class="f">Change photo every<select id="s-pint"><option value="6">6 sec</option><option value="12">12 sec</option><option value="20">20 sec</option><option value="30">30 sec</option><option value="60">1 min</option></select></label></div>
         <div class="row">
@@ -949,6 +956,7 @@ function renderPhotos(){
     (PH.skipped ? `<b style="color:#ffd27a">${PH.skipped} HEIC file${PH.skipped>1?'s are':' is'} skipped — iPads can't show HEIC; export them as JPEG.</b>` : '');
   const path = n => '/photo/' + (album ? encodeURIComponent(album) + '/' : '') + encodeURIComponent(n);
   $('#ph-thumbs').innerHTML = list.slice(0, 200).map(n => `<div class="thumb" style="background-image:url('${path(n)}')">
+      <button style="right:34px" title="Show across the whole wall" onclick="photoToWall('${esc((album ? album + '/' : '') + n).replace(/'/g, "\\'")}')">⧉ wall</button>
       <button onclick="delPhoto('${esc((album ? album + '/' : '') + n).replace(/'/g, "\\'")}')">✕</button><span>${esc(n)}</span></div>`).join('') +
     (list.length > 200 ? `<p class="muted">…and ${list.length - 200} more</p>` : '') + (list.length ? '' : '<p class="muted">No photos in this album yet.</p>');
 }
@@ -1009,6 +1017,9 @@ function renderWall(){
   $('#s-mode').value = ss.mode; $('#s-color').value = ss.color; $('#s-text').value = ss.text; $('#s-speed').value = ss.speed;
   $('#s-album').innerHTML = Object.keys(PH.albums || { '': [] }).map(a => `<option value="${esc(a)}">${a ? esc(a) : 'Main folder'}</option>`).join('');
   $('#s-album').value = ss.album || ''; $('#s-pint').value = String(ss.photoInterval || 12);
+  const allPhotos = Object.entries(PH.albums || {}).flatMap(([a, l]) => l.map(n => (a ? a + '/' : '') + n));
+  $('#s-photo').innerHTML = '<option value="">A random photo from the album below, changing</option>' + allPhotos.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+  $('#s-photo').value = ss.photo || '';
   $('#s-auto').checked = ss.auto.enabled; $('#s-every').value = ss.auto.every; $('#s-dur').value = ss.auto.duration;
   $('#s-toggle').textContent = ss.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = ss.active ? 'primary' : 'go';
@@ -1047,7 +1058,7 @@ async function saveWall(){
 }
 function saverBody(){
   return { mode: $('#s-mode').value, color: $('#s-color').value, text: $('#s-text').value, speed: +$('#s-speed').value,
-    album: $('#s-album').value, photoInterval: +$('#s-pint').value,
+    album: $('#s-album').value, photoInterval: +$('#s-pint').value, photo: $('#s-photo').value,
     auto: { enabled: $('#s-auto').checked, every: +$('#s-every').value, duration: +$('#s-dur').value } };
 }
 const saveSaver = () => act('PUT', 'screensaver', saverBody(), 'Screensaver saved');
@@ -1062,7 +1073,7 @@ function previewWall(){
   const d = $('#dlg');
   let frames = '';
   for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++)
-    frames += `<iframe src="/preview?layout=-&saver=${mode}&col=${c}&row=${r}" style="width:${cw}px;height:${ch}px"></iframe>`;
+    frames += `<iframe src="/preview?layout=-&saver=${mode}&col=${c}&row=${r}&photo=${encodeURIComponent($('#s-photo').value)}" style="width:${cw}px;height:${ch}px"></iframe>`;
   d.innerHTML = `<h2>Wall preview — ${esc($('#s-mode').selectedOptions[0].text)}</h2>
     <div class="wallpreview" style="grid-template-columns:repeat(${w.cols}, ${cw}px);gap:${gapPx}px;justify-content:center">${frames}</div>
     <p class="muted">Simulated with your wall map. Save the screensaver first to preview new text or colours.</p>
@@ -1387,6 +1398,57 @@ async function restartServer(){
   toast('The server has not come back yet — check it on the Windows machine');
 }
 
+// ---------------- Streams (YouTube, Twitch, stream URLs) ----------------
+const STREAM_KIND = { youtube: 'YouTube', twitch: 'Twitch', url: 'Stream URL' };
+function renderStreams(){
+  $('#stream-list').innerHTML = S.streams.length ? `<div class="grid">${S.streams.map(st => `
+    <div class="card">
+      <div class="camthumb">${st.source === 'youtube' && st.videoId ? `<img src="https://i.ytimg.com/vi/${esc(st.videoId)}/hqdefault.jpg" alt="" onerror="this.remove()">` : ''}
+        <span class="muted">${st.source === 'twitch' ? '📺 twitch.tv/' + esc(st.channel) : st.source === 'url' ? '📡 stream' : st.listId ? '▶ YouTube playlist' : ''}</span></div>
+      <div class="row" style="margin-top:8px"><strong class="grow">${esc(st.name)}</strong><span class="pill">${STREAM_KIND[st.source]}</span></div>
+      <div class="muted" style="word-break:break-all">${esc(st.source === 'youtube' ? st.youtube : st.source === 'twitch' ? 'twitch.tv/' + st.channel : st.url)}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="small go" onclick="playStream('${esc(st.id)}')">▶ Play on…</button>
+        <button class="small" onclick="editStream('${esc(st.id)}')">Edit</button>
+        <span class="grow"></span>
+        <button class="small danger" onclick="if(confirm('Delete this stream?'))act('DELETE','streams/${esc(st.id)}')">✕</button>
+      </div>
+    </div>`).join('')}</div>` : '<p class="muted">No saved streams yet. Add your YouTube videos, live streams, playlists and Twitch channels here, then push them to the wall with ▶ Play on….</p>';
+}
+function playStream(id){
+  const st = S.streams.find(x => x.id === id);
+  playOn(null, { source: st.source, youtube: st.youtube, channel: st.channel, url: st.url, muted: st.muted, loop: true });
+}
+let STD = null;
+function editStream(id){
+  STD = id ? Object.assign({}, S.streams.find(x => x.id === id)) : { name: '', source: 'youtube', youtube: '', channel: '', url: '', muted: false };
+  STD._id = id || null; drawStream(); $('#dlg').showModal();
+}
+function stRead(){ ['name','source','youtube','channel','url'].forEach(k => { const el = $('#st-' + k); if (el) STD[k] = el.value; }); const m = $('#st-muted'); if (m) STD.muted = m.checked; }
+function drawStream(){
+  const t = STD;
+  $('#dlg').innerHTML = `<h2>${t._id ? 'Edit stream' : 'Add a stream'} <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <div class="row"><label class="f grow">Name<input id="st-name" value="${esc(t.name)}" placeholder="e.g. ABC News live"></label>
+      <label class="f">Type<select id="st-source" onchange="stRead();drawStream()">${Object.entries(STREAM_KIND).map(([v, n]) => `<option value="${v}" ${v === t.source ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    <div class="row">${t.source === 'youtube' ? `<label class="f grow">YouTube link (video, live stream or playlist)<input id="st-youtube" value="${esc(t.youtube || '')}" placeholder="https://www.youtube.com/watch?v=…"></label>`
+      : t.source === 'twitch' ? `<label class="f grow">Twitch channel<input id="st-channel" value="${esc(t.channel || '')}" placeholder="e.g. twitchpresents"></label>`
+      : `<label class="f grow">Stream address (MP4 or HLS .m3u8)<input id="st-url" value="${esc(t.url || '')}" placeholder="http://…/live.m3u8"></label>`}</div>
+    <div class="row"><label class="row muted"><input type="checkbox" id="st-muted" ${t.muted ? 'checked' : ''}> play without sound</label></div>
+    ${t.source === 'twitch' ? `<p class="muted">Twitch only plays on <b>https://</b> pages, so iPads must use the hub's HTTPS address (install with <code>-Https</code>; see README). ${S.https ? 'HTTPS is on.' : '<b style="color:#ffd27a">HTTPS is not set up on this server yet.</b>'}</p>` : ''}
+    ${t.source === 'youtube' ? '<p class="muted">Starts muted (iOS requires it); tap the iPad for sound. Some videos are blocked from playing outside youtube.com.</p>' : ''}
+    <div class="row"><button class="primary" onclick="saveStream()">Save</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+}
+async function saveStream(){
+  stRead();
+  const { _id, id, videoId, listId, ...body } = STD;
+  if (_id) await act('PUT', 'streams/' + _id, body, 'Stream saved'); else await act('POST', 'streams', body, 'Stream added');
+  $('#dlg').close();
+}
+// Photos: put one picture across the whole wall now
+async function photoToWall(file){
+  await act('PUT', 'screensaver', { mode: 'bigphoto', photo: file, active: true }, 'Showing across the wall — Stop it on the Wall & screensaver card');
+}
+
 // ---------------- Live bits ----------------
 function renderStatus(){
   S.displays.forEach(d => {
@@ -1411,7 +1473,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; renderLive(); renderCameras(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; renderLive(); renderCameras(); renderStreams(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;
