@@ -1945,12 +1945,23 @@
     });
   };
 
+  function haloText(c, txt, x, y, size, color, weight, align) {
+    c.font = (weight || 700) + ' ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
+    c.textAlign = align || 'left'; c.textBaseline = 'middle';
+    c.lineJoin = 'round'; c.lineWidth = size * 0.32; c.strokeStyle = 'rgba(4,7,13,0.92)'; c.strokeText(txt, x, y);
+    c.fillStyle = color; c.fillText(txt, x, y);
+    return c.measureText(txt).width;
+  }
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r); c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
+    c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r); c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r); c.closePath();
+  }
+  var TRAIN_VIEWS = { city: { lat: -33.8735, lon: 151.1895, range: 3.4 }, inner: { lat: -33.8790, lon: 151.1450, range: 11 }, network: { lat: -33.80, lon: 151.00, range: 58 } };
   SAVERS.trains = function (c, G) {
     var W = G.W, H = G.H;
     pollJSON('trains', 8000, function (d) {
-      var t = Date.now();
+      var t = Date.now(), keep = {};
       // each train eases from where it's drawn now to its new position
-      var keep = {};
       each(d.trains || [], function (tr) {
         keep[tr.id] = 1;
         var p = live.pos[tr.id];
@@ -1959,7 +1970,7 @@
       });
       for (var id in live.pos) if (!keep[id]) delete live.pos[id];
       live.trains = d;
-      if (d.netReady && !live.net && !live.netBusy && Date.now() - live.netAt > 30000) {
+      if (d.netReady && (!live.net || live.net.builtAt !== d.netBuiltAt) && !live.netBusy && Date.now() - live.netAt > 30000) {
         live.netBusy = true; live.netAt = Date.now();
         xhr('GET', '/api/public/trains/network', function (txt) { live.netBusy = false; try { live.net = JSON.parse(txt); live.netKey = ''; } catch (e) { /* ignore */ } }, function () { live.netBusy = false; });
       }
@@ -1967,62 +1978,117 @@
     var d = live.trains;
     c.fillStyle = '#04070d'; c.fillRect(G.x0, G.y0, G.cw, G.ch);
     if (!d) { hudText(c, 'LOADING SYDNEY TRAINS\u2026', W / 2, H / 2, W * 0.025, '#ffffff', 'center'); return; }
-    var conf = d.conf, centre, range;
-    if (conf.view === 'network') { centre = { lat: -33.80, lon: 151.00 }; range = 75; }
-    else if (conf.view === 'custom') { centre = { lat: conf.lat, lon: conf.lon }; range = conf.rangeKm; }
-    else { centre = { lat: -33.8732, lon: 151.1250 }; range = 26; }
+    var conf = d.conf, v = conf.view === 'custom' ? { lat: conf.lat, lon: conf.lon, range: conf.rangeKm } : TRAIN_VIEWS[conf.view] || TRAIN_VIEWS.inner;
+    var centre = { lat: v.lat, lon: v.lon }, range = v.range;
     var k = Math.min(W, H) / 2 / range, cx = W / 2, cy = H / 2;
     function XY(lat, lon) { var p = kmXY(lat, lon, centre); return [cx + p[0] * k, cy + p[1] * k]; }
-    // the track map is drawn once into an image, then reused every frame
-    var net = live.net, nk = net ? [net.builtAt, centre.lat, centre.lon, range, G.col, G.row, saverCanvas.width, saverCanvas.height, conf.stations].join('|') : '';
+    var close = range <= 6, mid = range <= 16;
+    var net = live.net, legend = (net && net.legend) || d.legend || {};
+    // the track map and station names are drawn once into an image, then reused every frame
+    var nk = net ? [net.builtAt, centre.lat, centre.lon, range, G.col, G.row, saverCanvas.width, saverCanvas.height, conf.stations].join('|') : '';
     if (net && live.netKey !== nk) {
       var off = document.createElement('canvas'); off.width = saverCanvas.width; off.height = saverCanvas.height;
       var oc = off.getContext('2d');
       oc.setTransform(G.s * sdpr, 0, 0, G.s * sdpr, (window.innerWidth - G.cw * G.s) / 2 * sdpr - G.x0 * G.s * sdpr, (window.innerHeight - G.ch * G.s) / 2 * sdpr - G.y0 * G.s * sdpr);
       oc.lineCap = 'round'; oc.lineJoin = 'round';
+      var lw = W * (close ? 0.0075 : mid ? 0.0055 : 0.0042);
       each(net.lines, function (ln) {
-        oc.strokeStyle = ln.c; oc.globalAlpha = 0.85; oc.lineWidth = W * 0.0042; oc.beginPath();
+        oc.strokeStyle = ln.c; oc.globalAlpha = 0.9; oc.lineWidth = lw; oc.beginPath();
         each(ln.p, function (pt, ix) { var q = XY(pt[0], pt[1]); if (ix) oc.lineTo(q[0], q[1]); else oc.moveTo(q[0], q[1]); });
         oc.stroke();
       });
       oc.globalAlpha = 1;
       if (conf.stations) {
-        var showNames = range <= 30;
-        each(net.stations, function (st) {
-          var q = XY(st.lat, st.lon);
-          if (q[0] < G.x0 - 50 || q[0] > G.x0 + G.cw + 50 || q[1] < G.y0 - 50 || q[1] > G.y0 + G.ch + 50) return;
-          oc.fillStyle = '#ffffff'; oc.beginPath(); oc.arc(q[0], q[1], W * 0.0028, 0, Math.PI * 2); oc.fill();
-          oc.fillStyle = '#04070d'; oc.beginPath(); oc.arc(q[0], q[1], W * 0.0014, 0, Math.PI * 2); oc.fill();
-          if (showNames) hudText(oc, st.n, q[0] + W * 0.004, q[1] + W * 0.002, W * 0.0085, 'rgba(255,255,255,0.55)');
+        var placed = [], pad = W * 0.003;
+        var fits = function (b) { for (var i = 0; i < placed.length; i++) { var o = placed[i]; if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return false; } return true; };
+        var list = net.stations.slice().sort(function (a, b) { return (b.m || 0) - (a.m || 0) || (b.l ? b.l.length : 0) - (a.l ? a.l.length : 0); });
+        each(list, function (st) {
+          var q = XY(st.lat, st.lon), major = !!st.m;
+          if (q[0] < G.x0 - 300 || q[0] > G.x0 + G.cw + 300 || q[1] < G.y0 - 100 || q[1] > G.y0 + G.ch + 100) return;
+          if (!major && !mid) { oc.fillStyle = '#fff'; oc.beginPath(); oc.arc(q[0], q[1], W * 0.0022, 0, Math.PI * 2); oc.fill(); return; }
+          // marker: interchanges get a bold white capsule, other stations a ring
+          var r = W * (major ? (close ? 0.009 : 0.0068) : (close ? 0.0045 : 0.0032));
+          if (major) { oc.fillStyle = '#ffffff'; oc.strokeStyle = '#04070d'; oc.lineWidth = r * 0.45; roundRect(oc, q[0] - r * 1.3, q[1] - r, r * 2.6, r * 2, r); oc.fill(); oc.stroke(); }
+          else { oc.fillStyle = '#04070d'; oc.strokeStyle = '#ffffff'; oc.lineWidth = r * 0.6; oc.beginPath(); oc.arc(q[0], q[1], r, 0, Math.PI * 2); oc.fill(); oc.stroke(); }
+          var own = [q[0] - r * 1.4, q[1] - r * 1.1, q[0] + r * 1.4, q[1] + r * 1.1];
+          // name (and line badges for interchanges), in the first free spot around the marker
+          var size = W * (major ? (close ? 0.019 : mid ? 0.015 : 0.012) : (close ? 0.013 : 0.0095));
+          oc.font = (major ? 800 : 600) + ' ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          var tw = oc.measureText(major ? st.n.toUpperCase() : st.n).width, bh = size * 0.95, badges = major && st.l && st.l.length && (mid || conf.view === 'network') ? st.l : [];
+          var bw = 0; each(badges, function (b) { bw += size * 0.62 * (b.length * 0.62 + 0.7) + size * 0.15; });
+          var boxW = Math.max(tw, bw), boxH = size + (badges.length ? bh + size * 0.25 : 0);
+          var spots = [[r * 1.6, -size * 0.5], [-r * 1.6 - boxW, -size * 0.5], [-boxW / 2, -r - boxH - pad], [-boxW / 2, r + pad]];
+          for (var si = 0; si < spots.length; si++) {
+            var bx = q[0] + spots[si][0], by = q[1] + spots[si][1], box = [bx - pad, by - pad, bx + boxW + pad, by + boxH + pad];
+            if (!fits(box)) continue;
+            placed.push(box, own);
+            haloText(oc, major ? st.n.toUpperCase() : st.n, bx, by + size * 0.5, size, major ? '#ffffff' : 'rgba(255,255,255,0.72)', major ? 800 : 600);
+            var x = bx;
+            each(badges, function (b) {
+              var w = size * 0.62 * (b.length * 0.62 + 0.7), col = (legend[b] && legend[b].c) || '#888';
+              oc.fillStyle = col; roundRect(oc, x, by + size + size * 0.2, w, bh * 0.85, bh * 0.2); oc.fill();
+              oc.fillStyle = '#fff'; oc.font = '800 ' + (size * 0.6) + 'px "Helvetica Neue", Arial, sans-serif'; oc.textAlign = 'center'; oc.textBaseline = 'middle';
+              oc.fillText(b, x + w / 2, by + size + size * 0.2 + bh * 0.43);
+              x += w + size * 0.15;
+            });
+            own = null;
+            break;
+          }
+          if (own) placed.push(own);
         });
       }
       live.netImg = off; live.netKey = nk;
     }
     if (net && live.netImg) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(live.netImg, 0, 0); c.restore(); }
-    // trains
-    var t = Date.now(), counts = {}, n = 0, r = W * 0.0075;
+    // trains, and interchanges that have a train in the platform right now
+    var t = Date.now(), counts = {}, n = 0, r = W * (close ? 0.0085 : mid ? 0.0072 : 0.006), drawn = [], tags = [];
     for (var id in live.pos) {
       var p = live.pos[id], at = trainAt(p, t), q = XY(at[0], at[1]), tr = p.tr;
       counts[tr.line || '?'] = (counts[tr.line || '?'] || 0) + 1; n++;
-      if (q[0] < G.x0 - 40 || q[0] > G.x0 + G.cw + 40 || q[1] < G.y0 - 40 || q[1] > G.y0 + G.ch + 40) continue;
-      c.fillStyle = tr.c; c.globalAlpha = 0.3; c.beginPath(); c.arc(q[0], q[1], r * 2.2, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
+      drawn.push([at[0], at[1], tr]);
+      if (q[0] < G.x0 - 60 || q[0] > G.x0 + G.cw + 60 || q[1] < G.y0 - 60 || q[1] > G.y0 + G.ch + 60) continue;
+      c.fillStyle = tr.c; c.globalAlpha = 0.25; c.beginPath(); c.arc(q[0], q[1], r * 1.8, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
       c.save(); c.translate(q[0], q[1]); c.rotate((tr.brg || 0) * Math.PI / 180);
-      c.fillStyle = tr.c; c.strokeStyle = '#fff'; c.lineWidth = W * 0.0014;
+      c.fillStyle = tr.c; c.strokeStyle = '#fff'; c.lineWidth = W * 0.0016;
       c.beginPath(); c.moveTo(0, -r * 1.7); c.lineTo(r, -r * 0.3); c.lineTo(r, r); c.lineTo(-r, r); c.lineTo(-r, -r * 0.3); c.closePath(); c.fill(); c.stroke();
       c.restore();
-      if (tr.line && range <= 40) hudText(c, tr.line, q[0] + r * 1.4, q[1] - r * 1.8, W * 0.009, '#ffffff');
+      if (mid && tr.line) {
+        var dest = (tr.label.match(/ to (.+)$/) || [])[1];
+        // skip a label that would land on another train's label
+        var tag = tr.line + (close && dest ? ' \u2192 ' + dest : ''), ts = W * (close ? 0.011 : 0.0095), tx = q[0] + r * 1.5, ty = q[1] - r * 1.4;
+        var tb = [tx, ty - ts * 0.6, tx + ts * 0.58 * tag.length, ty + ts * 0.6], clash = false;
+        for (var ti = 0; ti < tags.length && !clash; ti++) { var o = tags[ti]; clash = tb[0] < o[2] && tb[2] > o[0] && tb[1] < o[3] && tb[3] > o[1]; }
+        if (!clash) { tags.push(tb); haloText(c, tag, tx, ty, ts, '#ffffff', 700); }
+      }
     }
-    // header, legend
+    if (net && conf.stations) {
+      var pulse = 0.5 + 0.5 * Math.sin(G.real * 4);
+      each(net.stations, function (st) {
+        if (!st.m) return;
+        for (var i = 0; i < drawn.length; i++) {
+          var dk = kmXY(drawn[i][0], drawn[i][1], st);
+          if (dk[0] * dk[0] + dk[1] * dk[1] < 0.09) {
+            var q = XY(st.lat, st.lon);
+            c.strokeStyle = drawn[i][2].c; c.globalAlpha = 0.35 + 0.5 * pulse; c.lineWidth = W * 0.0025;
+            c.beginPath(); c.arc(q[0], q[1], W * (close ? 0.02 : 0.014) * (1 + 0.25 * pulse), 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
+            return;
+          }
+        }
+      });
+    }
+    // header and legend
     hudText(c, 'SYDNEY TRAINS  \u00B7  LIVE', W * 0.02, H * 0.015, W * 0.026, '#ffffff');
     var status = d.nokey ? d.error : d.error ? 'DATA ERROR: ' + d.error : n + ' TRAINS  \u00B7  UPDATED ' + ago(t - d.at).toUpperCase() + (d.netReady ? '' : d.netError ? '  \u00B7  TRACK MAP: ' + d.netError : '  \u00B7  TRACK MAP DOWNLOADING\u2026');
     hudText(c, status, W * 0.02, H * 0.015 + W * 0.032, W * 0.012, d.error ? '#ff7070' : 'rgba(255,255,255,0.7)');
-    var keys = []; for (var ln in (d.legend || {})) keys.push(ln);
+    var keys = []; for (var ln in legend) keys.push(ln);
     keys.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
-    var lx = W * 0.02, ly = H * 0.8, lh = W * 0.017, colW = W * 0.11;
+    var lx = W * 0.02, lh = W * 0.019, ly = H * 0.985 - Math.min(8, keys.length) * lh, colW = W * 0.12;
+    c.fillStyle = 'rgba(4,7,13,0.75)'; c.fillRect(lx - W * 0.008, ly - W * 0.008, colW * Math.ceil(Math.min(24, keys.length) / 8) + W * 0.01, Math.min(8, keys.length) * lh + W * 0.012);
     each(keys.slice(0, 24), function (ln, ix) {
       var x = lx + Math.floor(ix / 8) * colW, y = ly + (ix % 8) * lh;
-      c.fillStyle = d.legend[ln].c; c.fillRect(x, y + lh * 0.15, lh * 1.4, lh * 0.6);
-      hudText(c, ln + (counts[ln] ? '  ' + counts[ln] : ''), x + lh * 1.7, y, W * 0.011, '#fff');
+      c.fillStyle = legend[ln].c; roundRect(c, x, y + lh * 0.12, lh * 1.5, lh * 0.7, lh * 0.15); c.fill();
+      c.fillStyle = '#fff'; c.font = '800 ' + (lh * 0.45) + 'px "Helvetica Neue", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ln, x + lh * 0.75, y + lh * 0.48);
+      hudText(c, counts[ln] ? counts[ln] + ' running' : '', x + lh * 1.75, y + lh * 0.1, W * 0.0105, 'rgba(255,255,255,0.8)');
     });
   };
   function trainAt(p, t) {

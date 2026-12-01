@@ -350,6 +350,12 @@ function simplify(pts, tol) {
   }
   return pts.filter((_, i) => keep[i]);
 }
+const TRAIN_NET_V = 2; // bump when the map format changes: the cached timetable is re-read, not re-downloaded
+const MAJOR_STATIONS = new Set(['Central', 'Town Hall', 'Wynyard', 'Circular Quay', 'Martin Place', 'Museum', 'St James', 'Kings Cross', 'Bondi Junction',
+  'Redfern', 'Strathfield', 'Parramatta', 'Chatswood', 'North Sydney', 'Hornsby', 'Epping', 'Lidcombe', 'Granville', 'Blacktown', 'Penrith',
+  'Liverpool', 'Sydenham', 'Wolli Creek', 'Hurstville', 'Sutherland', 'International Airport', 'Domestic Airport', 'Mascot', 'Burwood',
+  'Bankstown', 'Cabramatta', 'Glenfield', 'Campbelltown', 'Macarthur', 'Olympic Park', 'Clyde', 'Westmead', 'Seven Hills', 'Richmond',
+  'Leppington', 'Cronulla', 'Waterfall', 'Berowra', 'Macquarie Park', 'Tallawong', 'Sydenham', 'Ashfield', 'Homebush', 'Revesby', 'Panania']);
 const trains = { at: 0, list: [], error: '', busy: false, net: null, netBusy: false, netError: '', netTried: 0, routes: {}, tripRoute: {} };
 const TRAIN_NET_FILE = path.join(DATA_DIR, 'sydneytrains-network.json');
 const TRAIN_ZIP_FILE = path.join(DATA_DIR, 'sydneytrains-gtfs.zip');
@@ -380,9 +386,25 @@ function buildTrainNetwork(zipBuf) {
   csvRows(f['stops.txt'] || '', (r, x) => {
     if (String(r[x.location_type]) === '1') stations.push({ n: (r[x.stop_name] || '').replace(/ Station$/, ''), lat: +r[x.stop_lat], lon: +r[x.stop_lon] });
   });
+  // Which lines stop at (pass within ~250 m of) each station, and which are the big interchanges
+  const KM = 111.32 * Math.cos(-33.87 * Math.PI / 180);
+  for (const st of stations) {
+    const set = new Set();
+    for (const ln of lines) {
+      if (!ln.r || set.has(ln.r)) continue;
+      for (let i = 1; i < ln.p.length; i++) {
+        const ax = (ln.p[i - 1][1] - st.lon) * KM, ay = (ln.p[i - 1][0] - st.lat) * 110.57, bx = (ln.p[i][1] - st.lon) * KM, by = (ln.p[i][0] - st.lat) * 110.57;
+        const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1e-9, t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L));
+        const ex = ax + t * dx, ey = ay + t * dy;
+        if (ex * ex + ey * ey < 0.0625) { set.add(ln.r); break; }
+      }
+    }
+    st.l = [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    if (MAJOR_STATIONS.has(st.n) || st.l.length >= 4) st.m = 1;
+  }
   const lineRoutes = {};
   for (const [id, r] of Object.entries(routes)) if (r.short && !lineRoutes[r.short]) lineRoutes[r.short] = { c: r.color, n: r.name };
-  return { builtAt: Date.now(), lines, stations, routes, legend: lineRoutes, tripRoute };
+  return { v: TRAIN_NET_V, builtAt: Date.now(), lines, stations, routes, legend: lineRoutes, tripRoute };
 }
 async function refreshTrainNetwork() {
   if (trains.netBusy || !state.settings.tfnswKey) return;
@@ -391,8 +413,13 @@ async function refreshTrainNetwork() {
   trains.netBusy = true; trains.netTried = Date.now();
   try {
     if (!trains.net && fs.existsSync(TRAIN_NET_FILE)) {
-      trains.net = JSON.parse(fs.readFileSync(TRAIN_NET_FILE, 'utf8'));
-      if (fs.existsSync(TRAIN_ZIP_FILE)) trains.net.tripRoute = buildTrainNetwork(fs.readFileSync(TRAIN_ZIP_FILE)).tripRoute;
+      const cached = JSON.parse(fs.readFileSync(TRAIN_NET_FILE, 'utf8'));
+      if (fs.existsSync(TRAIN_ZIP_FILE)) {
+        const fresh = buildTrainNetwork(fs.readFileSync(TRAIN_ZIP_FILE));
+        fresh.builtAt = cached.builtAt; // the timetable itself is no newer
+        trains.net = fresh;
+        if (cached.v !== TRAIN_NET_V) { const { tripRoute, ...save } = fresh; fs.writeFileSync(TRAIN_NET_FILE, JSON.stringify(save)); }
+      } else trains.net = cached;
       if (Date.now() - trains.net.builtAt < 7 * 86400000) return;
     }
     console.log('[trains] downloading the Sydney Trains timetable bundle (track map)…');
@@ -424,7 +451,7 @@ async function refreshTrains() {
 }
 function trainConf() {
   const t = state.screensaver.trains || {};
-  return { view: ['network', 'inner', 'custom'].includes(t.view) ? t.view : 'inner', lat: +t.lat || -33.8832, lon: +t.lon || 151.2070,
+  return { view: ['network', 'inner', 'city', 'custom'].includes(t.view) ? t.view : 'inner', lat: +t.lat || -33.8832, lon: +t.lon || 151.2070,
     label: t.label || 'Central', rangeKm: Math.max(3, Math.min(150, +t.rangeKm || 20)), stations: t.stations !== false };
 }
 function trainsPublic() {
@@ -1329,7 +1356,7 @@ async function publicApi(req, res, parts) {
   }
   if (req.method === 'GET' && kind === 'flights') return json(res, 200, flightsPublic());
   if (req.method === 'GET' && kind === 'trains') {
-    if (id === 'network') return trains.net ? json(res, 200, { builtAt: trains.net.builtAt, lines: trains.net.lines, stations: trains.net.stations }) : json(res, 404, { error: 'not ready' });
+    if (id === 'network') return trains.net ? json(res, 200, { v: trains.net.v, builtAt: trains.net.builtAt, lines: trains.net.lines, stations: trains.net.stations, legend: trains.net.legend }) : json(res, 404, { error: 'not ready' });
     return json(res, 200, trainsPublic());
   }
   if (req.method !== 'POST') return json(res, 405, {});
@@ -1776,7 +1803,7 @@ async function api(req, res, parts) {
     }
     if (body.trains && typeof body.trains === 'object') {
       const t = body.trains, o = ss.trains || (ss.trains = {});
-      if (['network', 'inner', 'custom'].includes(t.view)) o.view = t.view;
+      if (['network', 'inner', 'city', 'custom'].includes(t.view)) o.view = t.view;
       if (Number.isFinite(+t.lat) && t.lat !== '') o.lat = +t.lat;
       if (Number.isFinite(+t.lon) && t.lon !== '') o.lon = +t.lon;
       if (t.label !== undefined) o.label = str(t.label, 40);
