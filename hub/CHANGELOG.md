@@ -2,6 +2,11 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.7.0 — 2026-12-01
+- **Streams** section in the admin: save YouTube videos/live streams/playlists, Twitch channels and stream URLs once, then ▶ Play on… any screens.
+- **One picture across the wall**: the Big picture screensaver can show a chosen photo (pick it on the Wall & screensaver card, or press ⧉ wall on any photo).
+- New wall screensavers: **Christmas tree** (twinkling lights, star, presents, snow) and **Fireplace** (bricks, flickering fire, embers, a clock on the chimney). Fireplace is also part of Cycle.
+
 ## 1.6.0 — 2026-12-01
 - **Smooth camera video:** RTSP cameras (Bambu X1/X2/H2/P2S, UniFi RTSP, any RTSP) now play on the iPads at the camera's full frame rate. The server repackages the camera's own H.264 as HLS, without re-encoding, so it's light on the server; the video is 2–4 seconds behind. Thumbnails come from the same single camera connection, because Bambu printers allow only one local stream. A "re-encode" option is there for cameras whose picture stays black.
 - The picture mode now goes up to 15 pictures a second. Clearer hints when a Bambu stream is closed (another app using it, or firmware).

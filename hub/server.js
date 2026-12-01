@@ -100,6 +100,7 @@ function defaultState() {
     displays: [],
     scenes: [],
     cameras: [],
+    streams: [],
     // 2 across x 3 down; iPads 1-6 numbered left to right, top to bottom
     wall: { cols: 2, rows: 3, orientation: 'landscape', gap: 0.15, cells: { 1: [0, 0], 2: [1, 0], 3: [0, 1], 4: [1, 1], 5: [0, 2], 6: [1, 2] } },
     screensaver: { active: false, mode: 'cycle', text: 'WAR ROOM', color: 'red', speed: 1, startedAt: 0, endAt: 0,
@@ -121,7 +122,7 @@ function loadState() {
   const d = defaultState();
   state.settings = Object.assign({}, d.settings, state.settings || {});
   state.settings.schedule = Object.assign({}, d.settings.schedule, state.settings.schedule || {});
-  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras']) if (!Array.isArray(state[k])) state[k] = d[k];
+  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras', 'streams']) if (!Array.isArray(state[k])) state[k] = d[k];
   state.wall = Object.assign({}, d.wall, state.wall || {});
   state.screensaver = Object.assign({}, d.screensaver, state.screensaver || {});
   if (state.wall.cols === 3 && state.wall.rows === 2 && !Object.keys(state.wall.cells || {}).length) state.wall = d.wall;
@@ -714,6 +715,7 @@ function payloadFor(client) {
     ? { active: true, mode: client.previewSaver, text: ss.text, color: ss.color, speed: ss.speed, startedAt: SERVER_START }
     : { active: !!(ss.active && wall), mode: ss.mode, text: ss.text, color: ss.color, speed: ss.speed, startedAt: ss.startedAt };
   saver.photoInterval = ss.photoInterval || 12;
+  saver.photo = client.previewSaver ? (client.previewPhoto || ss.photo || '') : (ss.photo || '');
   if (saver.active && ['cycle', 'photowall', 'bigphoto'].includes(saver.mode)) {
     const album = ss.album || '';
     saver.photos = (photoIndex.albums[album] || []).slice(0, 2000).map(n => (album ? album + '/' : '') + n);
@@ -1031,6 +1033,20 @@ async function api(req, res, parts) {
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
     return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
+  }
+
+  // ---- Saved streams (YouTube, Twitch, stream URLs) ----
+  if (kind === 'streams') {
+    const clean = b => {
+      const m = cleanPanel(Object.assign({}, b, { type: 'media', source: ['youtube', 'twitch', 'url'].includes(b.source) ? b.source : 'youtube' }));
+      return { name: str(b.name || (m.source === 'twitch' ? m.channel : 'Stream'), 60), source: m.source, youtube: m.youtube, videoId: m.videoId,
+        listId: m.listId, channel: m.channel, url: m.url, muted: !!b.muted };
+    };
+    if (method === 'POST' && !id) { const st = Object.assign({ id: uniqueId(state.streams, body.name || 'stream') }, clean(body)); state.streams.push(st); return done({ ok: true, id: st.id }); }
+    const st = id && byId(state.streams, id);
+    if (!st) return json(res, 404, { error: 'No such stream' });
+    if (method === 'PUT') { Object.assign(st, clean(body)); return done(); }
+    if (method === 'DELETE') { state.streams = state.streams.filter(x => x !== st); return done(); }
   }
 
   // ---- Cameras ----
@@ -1395,7 +1411,9 @@ async function api(req, res, parts) {
   // ---- Screensaver ----
   if (kind === 'screensaver' && method === 'PUT') {
     const ss = state.screensaver;
-    const MODES = ['cycle', 'bigclock', 'marquee', 'bounce', 'radar', 'starfield', 'rain', 'wave', 'photowall', 'bigphoto', 'fps'];
+    const MODES = ['cycle', 'bigclock', 'marquee', 'bounce', 'radar', 'starfield', 'rain', 'wave', 'photowall', 'bigphoto', 'fps', 'xmas', 'fireplace'];
+    // Big picture: one chosen photo across the wall ('' = a random one from the album)
+    if (body.photo !== undefined) ss.photo = body.photo && photoPath(body.photo) ? String(body.photo) : '';
     if (body.album !== undefined) ss.album = str(body.album, 80).replace(/[\\/]/g, '');
     if (body.photoInterval !== undefined) ss.photoInterval = Math.max(4, Math.min(600, parseInt(body.photoInterval, 10) || 12));
     if (MODES.includes(body.mode)) ss.mode = body.mode;
@@ -1544,6 +1562,7 @@ async function handler(req, res) {
       if (preview && q.get('saver')) {
         client.previewSaver = q.get('saver');
         client.previewCell = { col: +q.get('col') || 0, row: +q.get('row') || 0, id: 'p' + q.get('col') + q.get('row') };
+        client.previewPhoto = q.get('photo') || '';
       }
       if (!preview) {
         const d = ensureDisplay(id);
