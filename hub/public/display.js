@@ -1956,7 +1956,7 @@
     c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r); c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
     c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r); c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r); c.closePath();
   }
-  var TRAIN_VIEWS = { city: { lat: -33.8735, lon: 151.1895, range: 3.4 }, inner: { lat: -33.8790, lon: 151.1450, range: 11 }, network: { lat: -33.80, lon: 151.00, range: 58 } };
+  var TRAIN_VIEWS = { city: { lat: -33.8735, lon: 151.1895, range: 3.4 }, inner: { lat: -33.8560, lon: 151.1400, range: 11.5 }, network: { lat: -33.80, lon: 151.00, range: 58 } };
   SAVERS.trains = function (c, G) {
     var W = G.W, H = G.H;
     pollJSON('trains', 8000, function (d) {
@@ -1991,7 +1991,7 @@
       var oc = off.getContext('2d');
       oc.setTransform(G.s * sdpr, 0, 0, G.s * sdpr, (window.innerWidth - G.cw * G.s) / 2 * sdpr - G.x0 * G.s * sdpr, (window.innerHeight - G.ch * G.s) / 2 * sdpr - G.y0 * G.s * sdpr);
       oc.lineCap = 'round'; oc.lineJoin = 'round';
-      var lw = W * (close ? 0.0075 : mid ? 0.0055 : 0.0042);
+      var lw = W * (close ? 0.006 : mid ? 0.0042 : 0.0032);
       each(net.lines, function (ln) {
         oc.strokeStyle = ln.c; oc.globalAlpha = 0.9; oc.lineWidth = lw; oc.beginPath();
         each(ln.p, function (pt, ix) { var q = XY(pt[0], pt[1]); if (ix) oc.lineTo(q[0], q[1]); else oc.moveTo(q[0], q[1]); });
@@ -2007,14 +2007,14 @@
           if (q[0] < G.x0 - 300 || q[0] > G.x0 + G.cw + 300 || q[1] < G.y0 - 100 || q[1] > G.y0 + G.ch + 100) return;
           if (!major && !mid) { oc.fillStyle = '#fff'; oc.beginPath(); oc.arc(q[0], q[1], W * 0.0022, 0, Math.PI * 2); oc.fill(); return; }
           // marker: interchanges get a bold white capsule, other stations a ring
-          var r = W * (major ? (close ? 0.009 : 0.0068) : (close ? 0.0045 : 0.0032));
+          var r = W * (major ? (close ? 0.007 : 0.0052) : (close ? 0.0038 : 0.0026));
           if (major) { oc.fillStyle = '#ffffff'; oc.strokeStyle = '#04070d'; oc.lineWidth = r * 0.45; roundRect(oc, q[0] - r * 1.3, q[1] - r, r * 2.6, r * 2, r); oc.fill(); oc.stroke(); }
           else { oc.fillStyle = '#04070d'; oc.strokeStyle = '#ffffff'; oc.lineWidth = r * 0.6; oc.beginPath(); oc.arc(q[0], q[1], r, 0, Math.PI * 2); oc.fill(); oc.stroke(); }
           var own = [q[0] - r * 1.4, q[1] - r * 1.1, q[0] + r * 1.4, q[1] + r * 1.1];
           // name (and line badges for interchanges), in the first free spot around the marker
-          var size = W * (major ? (close ? 0.019 : mid ? 0.015 : 0.012) : (close ? 0.013 : 0.0095));
+          var size = W * (major ? (close ? 0.015 : mid ? 0.0118 : 0.0105) : (close ? 0.0105 : 0.0082));
           oc.font = (major ? 800 : 600) + ' ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
-          var tw = oc.measureText(major ? st.n.toUpperCase() : st.n).width, bh = size * 0.95, badges = major && st.l && st.l.length && (mid || conf.view === 'network') ? st.l : [];
+          var tw = oc.measureText(major ? st.n.toUpperCase() : st.n).width, bh = size * 0.95, badges = major && st.l && st.l.length && mid ? (st.l.length > 4 ? st.l.slice(0, 4).concat(['+' + (st.l.length - 4)]) : st.l) : [];
           var bw = 0; each(badges, function (b) { bw += size * 0.62 * (b.length * 0.62 + 0.7) + size * 0.15; });
           var boxW = Math.max(tw, bw), boxH = size + (badges.length ? bh + size * 0.25 : 0);
           var spots = [[r * 1.6, -size * 0.5], [-r * 1.6 - boxW, -size * 0.5], [-boxW / 2, -r - boxH - pad], [-boxW / 2, r + pad]];
@@ -2025,7 +2025,7 @@
             haloText(oc, major ? st.n.toUpperCase() : st.n, bx, by + size * 0.5, size, major ? '#ffffff' : 'rgba(255,255,255,0.72)', major ? 800 : 600);
             var x = bx;
             each(badges, function (b) {
-              var w = size * 0.62 * (b.length * 0.62 + 0.7), col = (legend[b] && legend[b].c) || '#888';
+              var w = size * 0.62 * (b.length * 0.62 + 0.7), col = (legend[b] && legend[b].c) || '#555';
               oc.fillStyle = col; roundRect(oc, x, by + size + size * 0.2, w, bh * 0.85, bh * 0.2); oc.fill();
               oc.fillStyle = '#fff'; oc.font = '800 ' + (size * 0.6) + 'px "Helvetica Neue", Arial, sans-serif'; oc.textAlign = 'center'; oc.textBaseline = 'middle';
               oc.fillText(b, x + w / 2, by + size + size * 0.2 + bh * 0.43);
@@ -2041,21 +2041,21 @@
     }
     if (net && live.netImg) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(live.netImg, 0, 0); c.restore(); }
     // trains, and interchanges that have a train in the platform right now
-    var t = Date.now(), counts = {}, n = 0, r = W * (close ? 0.0085 : mid ? 0.0072 : 0.006), drawn = [], tags = [];
+    var t = Date.now(), counts = {}, n = 0, r = W * (close ? 0.0048 : mid ? 0.0036 : 0.003), drawn = [], tags = [];
     for (var id in live.pos) {
       var p = live.pos[id], at = trainAt(p, t), q = XY(at[0], at[1]), tr = p.tr;
       counts[tr.line || '?'] = (counts[tr.line || '?'] || 0) + 1; n++;
       drawn.push([at[0], at[1], tr]);
       if (q[0] < G.x0 - 60 || q[0] > G.x0 + G.cw + 60 || q[1] < G.y0 - 60 || q[1] > G.y0 + G.ch + 60) continue;
-      c.fillStyle = tr.c; c.globalAlpha = 0.25; c.beginPath(); c.arc(q[0], q[1], r * 1.8, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
       c.save(); c.translate(q[0], q[1]); c.rotate((tr.brg || 0) * Math.PI / 180);
-      c.fillStyle = tr.c; c.strokeStyle = '#fff'; c.lineWidth = W * 0.0016;
-      c.beginPath(); c.moveTo(0, -r * 1.7); c.lineTo(r, -r * 0.3); c.lineTo(r, r); c.lineTo(-r, r); c.lineTo(-r, -r * 0.3); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = tr.c; c.strokeStyle = '#ffffff'; c.lineWidth = W * 0.0011;
+      roundRect(c, -r, -r * 2.4, r * 2, r * 4.8, r * 0.9); c.fill(); c.stroke();
+      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(0, -r * 1.5, r * 0.5, 0, Math.PI * 2); c.fill(); // headlight shows the direction
       c.restore();
-      if (mid && tr.line) {
+      if (close && tr.line) {
         var dest = (tr.label.match(/ to (.+)$/) || [])[1];
         // skip a label that would land on another train's label
-        var tag = tr.line + (close && dest ? ' \u2192 ' + dest : ''), ts = W * (close ? 0.011 : 0.0095), tx = q[0] + r * 1.5, ty = q[1] - r * 1.4;
+        var tag = tr.line + (dest ? ' \u2192 ' + dest : ''), ts = W * 0.0088, tx = q[0] + r * 2.2, ty = q[1] - r * 1.4;
         var tb = [tx, ty - ts * 0.6, tx + ts * 0.58 * tag.length, ty + ts * 0.6], clash = false;
         for (var ti = 0; ti < tags.length && !clash; ti++) { var o = tags[ti]; clash = tb[0] < o[2] && tb[2] > o[0] && tb[1] < o[3] && tb[3] > o[1]; }
         if (!clash) { tags.push(tb); haloText(c, tag, tx, ty, ts, '#ffffff', 700); }
@@ -2069,8 +2069,8 @@
           var dk = kmXY(drawn[i][0], drawn[i][1], st);
           if (dk[0] * dk[0] + dk[1] * dk[1] < 0.09) {
             var q = XY(st.lat, st.lon);
-            c.strokeStyle = drawn[i][2].c; c.globalAlpha = 0.35 + 0.5 * pulse; c.lineWidth = W * 0.0025;
-            c.beginPath(); c.arc(q[0], q[1], W * (close ? 0.02 : 0.014) * (1 + 0.25 * pulse), 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
+            c.strokeStyle = drawn[i][2].c; c.globalAlpha = 0.25 + 0.4 * pulse; c.lineWidth = W * 0.0016;
+            c.beginPath(); c.arc(q[0], q[1], W * (close ? 0.013 : 0.0095) * (1 + 0.2 * pulse), 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
             return;
           }
         }
@@ -2080,9 +2080,9 @@
     hudText(c, 'SYDNEY TRAINS  \u00B7  LIVE', W * 0.02, H * 0.015, W * 0.026, '#ffffff');
     var status = d.nokey ? d.error : d.error ? 'DATA ERROR: ' + d.error : n + ' TRAINS  \u00B7  UPDATED ' + ago(t - d.at).toUpperCase() + (d.netReady ? '' : d.netError ? '  \u00B7  TRACK MAP: ' + d.netError : '  \u00B7  TRACK MAP DOWNLOADING\u2026');
     hudText(c, status, W * 0.02, H * 0.015 + W * 0.032, W * 0.012, d.error ? '#ff7070' : 'rgba(255,255,255,0.7)');
-    var keys = []; for (var ln in legend) keys.push(ln);
+    var keys = []; for (var ln in legend) if (counts[ln]) keys.push(ln);
     keys.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
-    var lx = W * 0.02, lh = W * 0.019, ly = H * 0.985 - Math.min(8, keys.length) * lh, colW = W * 0.12;
+    var lx = W * 0.02, lh = W * 0.015, ly = H * 0.985 - Math.min(8, keys.length) * lh, colW = W * 0.12;
     c.fillStyle = 'rgba(4,7,13,0.75)'; c.fillRect(lx - W * 0.008, ly - W * 0.008, colW * Math.ceil(Math.min(24, keys.length) / 8) + W * 0.01, Math.min(8, keys.length) * lh + W * 0.012);
     each(keys.slice(0, 24), function (ln, ix) {
       var x = lx + Math.floor(ix / 8) * colW, y = ly + (ix % 8) * lh;

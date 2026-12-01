@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.9.1 — 2026-12-01
+- Train map tidy-up after seeing it on the real wall: trains are now small carriage shapes with a headlight showing the direction (they were big house-like markers); only the named interchanges get bold labels; badges show at most four lines (Sydney Trains T lines first) plus "+N"; thinner track; softer platform glow; train labels only in the city close-up; the legend lists only lines with trains running; inner Sydney view moved north so less of the screen is Botany Bay.
+
 ## 1.9.0 — 2026-12-01
 - **Red alert** (🚨 button at the top of the admin): every iPad pulses red and the light rolls down the wall, with a rising "whoop" alarm (once, repeating or silent) and an optional message. There's a **yellow alert** level too. **Stand down** clears it.
 - **Hazard countdown look** for timers: amber segment digits with hundredths, warning stripes, a draining bar, and it turns red and flashes as time runs out. Pick *Look: Hazard countdown* on a timer panel in any layout.
