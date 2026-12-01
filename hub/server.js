@@ -230,6 +230,227 @@ function effectiveLayoutId(d) {
   return d.layoutId;
 }
 
+// ---------- Live flights (ADS-B, free community feeds, no key) ----------
+// Fetched only while a screen is showing the flight radar.
+const flights = { at: 0, ac: [], error: '', busy: false, wantedAt: 0, key: '', source: '' };
+function flightConf() {
+  const f = state.screensaver.flights || {};
+  return { lat: Number.isFinite(+f.lat) ? +f.lat : -33.9461, lon: Number.isFinite(+f.lon) ? +f.lon : 151.1772,
+    label: f.label || 'Sydney Airport', rangeKm: Math.max(5, Math.min(450, +f.rangeKm || 60)), labels: f.labels !== false };
+}
+async function refreshFlights() {
+  const f = flightConf(), key = [f.lat, f.lon, f.rangeKm].join(',');
+  if (flights.busy || (key === flights.key && Date.now() - flights.at < 5000)) return;
+  flights.busy = true;
+  const nm = Math.min(250, Math.ceil(f.rangeKm / 1.852 * 1.15)); // a little over the range so planes slide in from the edge
+  const urls = [['adsb.lol', `https://api.adsb.lol/v2/point/${f.lat}/${f.lon}/${nm}`],
+                ['adsb.fi', `https://opendata.adsb.fi/api/v2/lat/${f.lat}/lon/${f.lon}/dist/${nm}`]];
+  let err = '';
+  for (const [name, u] of urls) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'WarRoomHub/' + APP_VERSION } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(), list = j.ac || j.aircraft || [], now = Date.now();
+      flights.ac = list.filter(a => Number.isFinite(a.lat) && Number.isFinite(a.lon)).slice(0, 400).map(a => ({
+        hex: a.hex, cs: String(a.flight || a.r || a.hex || '').trim(), lat: a.lat, lon: a.lon,
+        alt: a.alt_baro === 'ground' ? 0 : (a.alt_baro || a.alt_geom || 0), gnd: a.alt_baro === 'ground',
+        gs: a.gs || 0, trk: a.track != null ? a.track : (a.true_heading || 0), type: a.t || '', reg: a.r || '',
+        vr: a.baro_rate || 0, sq: a.squawk || '', t: now - (a.seen_pos != null ? a.seen_pos : (a.seen || 0)) * 1000
+      }));
+      flights.at = now; flights.key = key; flights.error = ''; flights.source = name;
+      flights.busy = false;
+      return;
+    } catch (e) { err = name + ': ' + e.message; }
+  }
+  flights.error = err; flights.at = Date.now() - 2000; flights.busy = false;
+  console.log('[flights] fetch failed:', err);
+}
+function flightsPublic() {
+  const f = flightConf();
+  if (Date.now() - flights.at > 4000) refreshFlights();
+  return { at: flights.at, now: Date.now(), center: { lat: f.lat, lon: f.lon, label: f.label }, rangeKm: f.rangeKm, labels: f.labels,
+    ac: flights.key === [f.lat, f.lon, f.rangeKm].join(',') ? flights.ac : [], error: flights.error, source: flights.source };
+}
+
+// ---------- Sydney Trains live map (Transport for NSW open data, free API key) ----------
+// Tiny protobuf reader: just enough of GTFS-realtime to get each train's position.
+function pbRead(buf, onField) {
+  let i = 0;
+  const varint = () => { let r = 0, mul = 1, b; do { b = buf[i++]; r += (b & 0x7f) * mul; mul *= 128; } while (b & 0x80); return r; };
+  while (i < buf.length) {
+    const tag = varint(), f = Math.floor(tag / 8), w = tag & 7;
+    if (w === 0) onField(f, 'v', varint());
+    else if (w === 1) { onField(f, 'd', buf.readDoubleLE(i)); i += 8; }
+    else if (w === 2) { const n = varint(); onField(f, 'b', buf.subarray(i, i + n)); i += n; }
+    else if (w === 5) { onField(f, 'f', buf.readFloatLE(i)); i += 4; }
+    else throw new Error('bad protobuf');
+  }
+}
+function parseVehiclePositions(buf) {
+  const out = [];
+  pbRead(buf, (f, w, v) => {
+    if (f !== 2 || w !== 'b') return; // FeedMessage.entity
+    const e = { id: '' };
+    pbRead(v, (f2, w2, v2) => {
+      if (f2 === 1 && w2 === 'b') e.id = v2.toString();
+      if (f2 !== 4 || w2 !== 'b') return; // FeedEntity.vehicle
+      pbRead(v2, (f3, w3, v3) => {
+        if (f3 === 1 && w3 === 'b') pbRead(v3, (a, b, c) => { if (b === 'b' && a === 1) e.trip = c.toString(); if (b === 'b' && a === 5) e.route = c.toString(); });
+        else if (f3 === 2 && w3 === 'b') pbRead(v3, (a, b, c) => { if (a === 1) e.lat = c; if (a === 2) e.lon = c; if (a === 3) e.brg = c; if (a === 5) e.spd = c; });
+        else if (f3 === 8 && w3 === 'b') pbRead(v3, (a, b, c) => { if (b === 'b' && a === 1) e.vid = c.toString(); if (b === 'b' && a === 2) e.label = c.toString(); });
+        else if (f3 === 5 && w3 === 'v') e.ts = v3;
+      });
+    });
+    if (Number.isFinite(e.lat) && Number.isFinite(e.lon) && (e.lat || e.lon)) out.push(e);
+  });
+  return out;
+}
+// Read chosen files out of a zip without any extra packages
+function unzipEntries(buf, wanted) {
+  const zlib = require('zlib');
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('not a zip');
+  let p = buf.readUInt32LE(eocd + 16);
+  const n = buf.readUInt16LE(eocd + 10), out = {};
+  for (let k = 0; k < n; k++) {
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28),
+      xlen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nlen).split('/').pop();
+    if (wanted.includes(name)) {
+      const start = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28), data = buf.subarray(start, start + csize);
+      out[name] = (method === 8 ? zlib.inflateRawSync(data) : data).toString('utf8');
+    }
+    p += 46 + nlen + xlen + clen;
+  }
+  return out;
+}
+function csvRows(text, onRow) {
+  // GTFS CSV: header row, quoted fields allowed
+  const lines = text.split(/\r?\n/);
+  const split = l => { if (l.indexOf('"') < 0) return l.split(','); const r = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"') { if (l[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; } else if (ch === '"') q = true; else if (ch === ',') { r.push(cur); cur = ''; } else cur += ch; } r.push(cur); return r; };
+  const head = split(lines[0].replace(/^﻿/, '')), idx = {};
+  head.forEach((h, i) => { idx[h.trim()] = i; });
+  for (let i = 1; i < lines.length; i++) if (lines[i]) onRow(split(lines[i]), idx);
+}
+function simplify(pts, tol) {
+  // Douglas-Peucker on [lat, lon] pairs
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); let md = 0, mi = -1;
+    const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1e-12;
+    for (let i = a + 1; i < b; i++) {
+      const t = Math.max(0, Math.min(1, ((pts[i][0] - ax) * dx + (pts[i][1] - ay) * dy) / L));
+      const ex = ax + t * dx - pts[i][0], ey = ay + t * dy - pts[i][1], d = ex * ex + ey * ey;
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > tol * tol) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+const trains = { at: 0, list: [], error: '', busy: false, net: null, netBusy: false, netError: '', netTried: 0, routes: {}, tripRoute: {} };
+const TRAIN_NET_FILE = path.join(DATA_DIR, 'sydneytrains-network.json');
+const TRAIN_ZIP_FILE = path.join(DATA_DIR, 'sydneytrains-gtfs.zip');
+function tfnswHeaders() { return { Authorization: 'apikey ' + (state.settings.tfnswKey || ''), 'User-Agent': 'WarRoomHub/' + APP_VERSION }; }
+function buildTrainNetwork(zipBuf) {
+  const f = unzipEntries(zipBuf, ['routes.txt', 'trips.txt', 'shapes.txt', 'stops.txt']);
+  const routes = {};
+  csvRows(f['routes.txt'] || '', (r, x) => {
+    routes[r[x.route_id]] = { short: (r[x.route_short_name] || '').trim(), name: (r[x.route_long_name] || '').trim(), color: '#' + ((r[x.route_color] || '').trim() || '888888') };
+  });
+  const shapeRoute = {}, tripRoute = {};
+  csvRows(f['trips.txt'] || '', (r, x) => { const rid = r[x.route_id]; tripRoute[r[x.trip_id]] = rid; if (r[x.shape_id] && !shapeRoute[r[x.shape_id]]) shapeRoute[r[x.shape_id]] = rid; });
+  const shapes = {};
+  csvRows(f['shapes.txt'] || '', (r, x) => { const id = r[x.shape_id]; (shapes[id] || (shapes[id] = [])).push([+r[x.shape_pt_sequence], +r[x.shape_pt_lat], +r[x.shape_pt_lon]]); });
+  // Simplify each shape, then drop ones that only retrace track already drawn in the same colour
+  const seen = new Set(), lines = [];
+  const ids = Object.keys(shapes).sort((a, b) => shapes[b].length - shapes[a].length);
+  for (const id of ids) {
+    const rt = routes[shapeRoute[id]] || { color: '#888888', short: '' };
+    const pts = simplify(shapes[id].sort((a, b) => a[0] - b[0]).map(p => [p[1], p[2]]), 0.00025);
+    let fresh = 0;
+    const q = p => Math.round(p[0] * 800) + ':' + Math.round(p[1] * 800);
+    for (let i = 1; i < pts.length; i++) { const k = rt.color + q(pts[i - 1]) + '>' + q(pts[i]); const k2 = rt.color + q(pts[i]) + '>' + q(pts[i - 1]); if (!seen.has(k) && !seen.has(k2)) { fresh++; seen.add(k); } }
+    if (fresh < 2) continue;
+    lines.push({ c: rt.color, r: rt.short, p: pts.map(p => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]) });
+  }
+  const stations = [];
+  csvRows(f['stops.txt'] || '', (r, x) => {
+    if (String(r[x.location_type]) === '1') stations.push({ n: (r[x.stop_name] || '').replace(/ Station$/, ''), lat: +r[x.stop_lat], lon: +r[x.stop_lon] });
+  });
+  const lineRoutes = {};
+  for (const [id, r] of Object.entries(routes)) if (r.short && !lineRoutes[r.short]) lineRoutes[r.short] = { c: r.color, n: r.name };
+  return { builtAt: Date.now(), lines, stations, routes, legend: lineRoutes, tripRoute };
+}
+async function refreshTrainNetwork() {
+  if (trains.netBusy || !state.settings.tfnswKey) return;
+  if (trains.net && Date.now() - trains.net.builtAt < 7 * 86400000) return;
+  if (Date.now() - trains.netTried < 10 * 60000) return;
+  trains.netBusy = true; trains.netTried = Date.now();
+  try {
+    if (!trains.net && fs.existsSync(TRAIN_NET_FILE)) {
+      trains.net = JSON.parse(fs.readFileSync(TRAIN_NET_FILE, 'utf8'));
+      if (fs.existsSync(TRAIN_ZIP_FILE)) trains.net.tripRoute = buildTrainNetwork(fs.readFileSync(TRAIN_ZIP_FILE)).tripRoute;
+      if (Date.now() - trains.net.builtAt < 7 * 86400000) return;
+    }
+    console.log('[trains] downloading the Sydney Trains timetable bundle (track map)…');
+    const r = await fetch('https://api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains', { headers: tfnswHeaders(), signal: AbortSignal.timeout(180000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (check the API key)' : ''));
+    const buf = Buffer.from(await r.arrayBuffer());
+    const net = buildTrainNetwork(buf);
+    fs.writeFileSync(TRAIN_ZIP_FILE, buf);
+    const { tripRoute, ...save } = net;
+    fs.writeFileSync(TRAIN_NET_FILE, JSON.stringify(save));
+    trains.net = net; trains.netError = '';
+    console.log(`[trains] track map ready: ${net.lines.length} lines, ${net.stations.length} stations`);
+  } catch (e) { trains.netError = e.message; console.log('[trains] network failed:', e.message); }
+  finally { trains.netBusy = false; }
+}
+async function refreshTrains() {
+  if (trains.busy || !state.settings.tfnswKey || Date.now() - trains.at < 12000) return;
+  trains.busy = true;
+  refreshTrainNetwork();
+  try {
+    const r = await fetch('https://api.transport.nsw.gov.au/v2/gtfs/vehiclepos/sydneytrains', { headers: tfnswHeaders(), signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (check the API key)' : ''));
+    const now = Date.now();
+    trains.list = parseVehiclePositions(Buffer.from(await r.arrayBuffer())).map(e => ({ id: e.vid || e.id, lat: Math.round(e.lat * 1e5) / 1e5, lon: Math.round(e.lon * 1e5) / 1e5,
+      brg: e.brg || 0, route: e.route || '', trip: e.trip || '', label: (e.label || '').slice(0, 60), t: e.ts ? e.ts * 1000 : now }));
+    trains.at = now; trains.error = '';
+  } catch (e) { trains.error = e.message; trains.at = Date.now() - 6000; console.log('[trains] fetch failed:', e.message); }
+  finally { trains.busy = false; }
+}
+function trainConf() {
+  const t = state.screensaver.trains || {};
+  return { view: ['network', 'inner', 'custom'].includes(t.view) ? t.view : 'inner', lat: +t.lat || -33.8832, lon: +t.lon || 151.2070,
+    label: t.label || 'Central', rangeKm: Math.max(3, Math.min(150, +t.rangeKm || 20)), stations: t.stations !== false };
+}
+function trainsPublic() {
+  if (!state.settings.tfnswKey) return { error: 'Add your free Transport for NSW API key in Settings to see live trains.', nokey: true, trains: [], conf: trainConf() };
+  refreshTrains();
+  const net = trains.net || {};
+  const list = trains.list.map(e => {
+    // which line: from the live feed, or looked up from the timetable once the track map is loaded
+    const rid = e.route || (net.tripRoute && net.tripRoute[e.trip]) || '', rt = (net.routes && net.routes[rid]) || null;
+    return { id: e.id, lat: e.lat, lon: e.lon, brg: e.brg, line: rt ? rt.short : '', c: rt ? rt.color : '#cccccc', label: e.label, t: e.t };
+  });
+  return { at: trains.at, now: Date.now(), trains: list, error: trains.error, netReady: !!trains.net, netError: trains.netError,
+    netBuiltAt: trains.net ? trains.net.builtAt : 0, conf: trainConf(), legend: trains.net ? trains.net.legend : {} };
+}
+
+// ---------- Red alert (whole wall) ----------
+let redAlert = null; // { level: 'red'|'yellow', text, sound: 'repeat'|'once'|'off', since }
+function setRedAlert(b) {
+  if (!b || b.level === 'off') { redAlert = null; console.log('[red alert] stand down'); }
+  else {
+    redAlert = { level: b.level === 'yellow' ? 'yellow' : 'red', text: str(b.text || '', 60), sound: ['repeat', 'once', 'off'].includes(b.sound) ? b.sound : 'once', since: Date.now() };
+    console.log('[red alert]', redAlert.level);
+  }
+  broadcast();
+}
+
 // ---------- Alerts (full-screen flash + sound on the iPads) ----------
 let alerts = [];
 function raiseAlert(a) {
@@ -262,6 +483,8 @@ let demoTimer = null;
 function demoSavers() {
   const m = ['bigclock', 'starfield', 'xmas', 'rain', 'fireplace', 'marquee', 'fps', 'radar', 'bounce', 'wave'];
   if ((photoIndex.albums[state.screensaver.album || ''] || []).length) m.push('photowall', 'bigphoto');
+  m.push('flights');
+  if (state.settings.tfnswKey) m.push('trains');
   return m;
 }
 function demoDisplays() {
@@ -294,18 +517,19 @@ function demoScenes(lap) {
   const clockAt = i => [{ type: 'clock', label: cities[i % 6][1], tz: cities[i % 6][0], color: cols[i % 6], showSeconds: true, dateFormat: 'daydate' }];
   const steps = [
     { name: 'World clocks', seconds: 3, panels: clockAt },
-    { name: 'Dashboard', seconds: 4, panels: i => [mixed[i % mixed.length]] }
+    { name: 'Dashboard', seconds: 3, panels: i => [mixed[i % mixed.length]] }
   ];
   if (own.length) steps.push({ name: 'Your layouts', seconds: 3, layout: i => own[(i + lap * 6) % own.length] });
   steps.push(
-    { name: 'Countdown timer', seconds: 5, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }] },
-    { name: "Time's up", seconds: 3, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw' }],
+    { name: 'Countdown timer', seconds: 4, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw', style: i < 2 ? 'hazard' : 'led' }] },
+    { name: "Time's up", seconds: 3, timer: true, panels: i => [{ type: 'timer', timerId: i < 4 ? '__demo' : '__demo_sw', style: i < 2 ? 'hazard' : 'led' }],
       alert: { title: "TIME'S UP", sub: 'Demo timer', color: 'red', sound: 'klaxon' } },
     { name: 'Alarm clock', seconds: 2, alarmSoon: true, panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }] },
     { name: 'Alarm', seconds: 3, alarmText: 'RINGING  ·  Morning briefing', panels: i => [{ type: 'alarm', alarmId: '', color: cols[i % 6], showSeconds: true }],
-      alert: { title: 'ALARM', sub: 'Morning briefing', color: 'amber', sound: 'bell' } }
+      alert: { title: 'ALARM', sub: 'Morning briefing', color: 'amber', sound: 'bell' } },
+    { name: 'Red alert', seconds: 3, redAlert: { level: 'red', text: 'DEMO' }, panels: clockAt }
   );
-  for (const mode of demoSavers()) steps.push({ name: 'Screensaver: ' + mode, seconds: 3, saver: mode, panels: clockAt });
+  for (const mode of demoSavers()) steps.push({ name: 'Screensaver: ' + mode, seconds: mode === 'flights' || mode === 'trains' ? 4 : 2.5, saver: mode, panels: clockAt });
   return steps;
 }
 function hhmmIn(tz, ms) { const p = zonedParts(tz, ms); return String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0'); }
@@ -319,7 +543,7 @@ function demoStep() {
   // fresh timers for the timer scene; frozen at the end for "time's up"
   if (st.timer && !st.alert) {
     demo.timers = {
-      __demo: { id: '__demo', name: 'Demo countdown', mode: 'countdown', duration: st.seconds, running: true, startedAt: now, accumulated: 0, urgentAt: 5, color: 'red', sound: 'none', flash: true },
+      __demo: { id: '__demo', name: 'Demo countdown', mode: 'countdown', duration: st.seconds, running: true, startedAt: now, accumulated: 0, urgentAt: 3, color: 'red', sound: 'none', flash: true },
       __demo_sw: { id: '__demo_sw', name: 'Stopwatch', mode: 'stopwatch', duration: 60, running: true, startedAt: now, accumulated: 0, urgentAt: 0, color: 'green', sound: 'none', flash: false }
     };
   }
@@ -337,6 +561,7 @@ function startDemo(opts) {
   clearTimeout(demoTimer);
   demo = { active: true, loop: !!opts.loop, sound: opts.sound !== false, lap: 0, steps: null, idx: 0, startedAt: Date.now() };
   console.log('[demo] started');
+  refreshFlights(); if (state.settings.tfnswKey) refreshTrains(); // so the map scenes have data when they come up
   demoStep();
 }
 function stopDemo() {
@@ -349,7 +574,7 @@ function stopDemo() {
 }
 function demoPublic() {
   return demo.active ? { active: true, loop: demo.loop, sound: demo.sound, step: demo.step && demo.step.name, n: demo.idx, of: demo.steps ? demo.steps.length : 0,
-    length: demo.steps ? demo.steps.reduce((a, x) => a + x.seconds, 0) : 0, stepEnd: demo.stepEnd, startedAt: demo.startedAt } : { active: false };
+    length: demo.steps ? Math.round(demo.steps.reduce((a, x) => a + x.seconds, 0)) : 0, stepEnd: demo.stepEnd, startedAt: demo.startedAt } : { active: false };
 }
 function demoLayoutFor(display) {
   const st = demo.step;
@@ -838,6 +1063,7 @@ function payloadFor(client) {
     layout, timers, lists, weather, alarm,
     tzOffsets: zones,
     alerts: client.preview && !client.mirror ? [] : alertsFor(display.id),
+    redAlert: client.preview && !client.mirror ? null : (demo.active && demo.step && demo.step.redAlert ? Object.assign({ since: demo.stepStart }, demo.step.redAlert, { sound: demo.sound ? 'once' : 'off' }) : redAlert),
     wall, saver
   };
 }
@@ -990,7 +1216,7 @@ const authed = req => !ADMIN_PIN || req.headers['x-pin'] === ADMIN_PIN;
 
 // ---------- Validation ----------
 const COLORS = ['red', 'green', 'amber', 'blue', 'white', 'orange', 'purple'];
-const SOUNDS = ['none', 'chime', 'beep', 'bell', 'siren', 'klaxon', 'pips', 'arcade'];
+const SOUNDS = ['none', 'chime', 'beep', 'bell', 'siren', 'klaxon', 'pips', 'arcade', 'whoop'];
 const color = c => (COLORS.includes(c) ? c : 'red');
 const sound = s => (SOUNDS.includes(s) ? s : 'none');
 const tzOr = (tz, dflt) => (tz && validTz(tz) ? tz : dflt);
@@ -1011,7 +1237,7 @@ function cleanPanel(p) {
       return { type: 'analog', label: str(p.label, 40), tz: tzOr(p.tz, 'UTC'), color: color(p.color), showSeconds: p.showSeconds !== false,
         dateFormat: dateFmt(p.dateFormat, 'day'), dateLarge: !!p.dateLarge, showDigital: p.showDigital !== false };
     case 'timer':
-      return { type: 'timer', timerId: str(p.timerId) };
+      return { type: 'timer', timerId: str(p.timerId), style: p.style === 'hazard' ? 'hazard' : 'led' };
     case 'spawn': {
       const marks = (Array.isArray(p.marks) ? p.marks : String(p.marks || '0').split(/[ ,]+/))
         .map(Number).filter(n => Number.isFinite(n) && n >= 0 && n < 60);
@@ -1101,6 +1327,11 @@ async function publicApi(req, res, parts) {
     if (!byId(state.displays, id)) return json(res, 404, {});
     return json(res, 200, payloadFor({ id, mirror: true }));
   }
+  if (req.method === 'GET' && kind === 'flights') return json(res, 200, flightsPublic());
+  if (req.method === 'GET' && kind === 'trains') {
+    if (id === 'network') return trains.net ? json(res, 200, { builtAt: trains.net.builtAt, lines: trains.net.lines, stations: trains.net.stations }) : json(res, 404, { error: 'not ready' });
+    return json(res, 200, trainsPublic());
+  }
   if (req.method !== 'POST') return json(res, 405, {});
   if (kind === 'alerts' && id) { dismissAlert(id); return json(res, 200, { ok: true }); }
   if (kind === 'status' && id) {
@@ -1141,8 +1372,15 @@ async function api(req, res, parts) {
     for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
     if (demo.active) for (const d of state.displays) showing[d.id] = 'demo';
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
-    return json(res, 200, { ...state, cameras, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+    const settings = { ...state.settings, tfnswKey: state.settings.tfnswKey ? '••••••••' + state.settings.tfnswKey.slice(-4) : '' };
+    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
+  }
+
+  // ---- Red alert ----
+  if (kind === 'redalert' && (method === 'POST' || method === 'DELETE')) {
+    setRedAlert(method === 'DELETE' ? null : body);
+    return json(res, 200, { ok: true, redAlert });
   }
 
   // ---- Demo mode ----
@@ -1527,7 +1765,24 @@ async function api(req, res, parts) {
   // ---- Screensaver ----
   if (kind === 'screensaver' && method === 'PUT') {
     const ss = state.screensaver;
-    const MODES = ['cycle', 'bigclock', 'marquee', 'bounce', 'radar', 'starfield', 'rain', 'wave', 'photowall', 'bigphoto', 'fps', 'xmas', 'fireplace'];
+    const MODES = ['cycle', 'bigclock', 'marquee', 'bounce', 'radar', 'starfield', 'rain', 'wave', 'photowall', 'bigphoto', 'fps', 'xmas', 'fireplace', 'flights', 'trains'];
+    if (body.flights && typeof body.flights === 'object') {
+      const f = body.flights, o = ss.flights || (ss.flights = {});
+      if (Number.isFinite(+f.lat) && Math.abs(+f.lat) <= 90 && f.lat !== '') o.lat = +f.lat;
+      if (Number.isFinite(+f.lon) && Math.abs(+f.lon) <= 180 && f.lon !== '') o.lon = +f.lon;
+      if (f.label !== undefined) o.label = str(f.label, 40);
+      if (f.rangeKm !== undefined) o.rangeKm = Math.max(5, Math.min(450, parseInt(f.rangeKm, 10) || 60));
+      if (f.labels !== undefined) o.labels = !!f.labels;
+    }
+    if (body.trains && typeof body.trains === 'object') {
+      const t = body.trains, o = ss.trains || (ss.trains = {});
+      if (['network', 'inner', 'custom'].includes(t.view)) o.view = t.view;
+      if (Number.isFinite(+t.lat) && t.lat !== '') o.lat = +t.lat;
+      if (Number.isFinite(+t.lon) && t.lon !== '') o.lon = +t.lon;
+      if (t.label !== undefined) o.label = str(t.label, 40);
+      if (t.rangeKm !== undefined) o.rangeKm = Math.max(3, Math.min(150, parseInt(t.rangeKm, 10) || 20));
+      if (t.stations !== undefined) o.stations = !!t.stations;
+    }
     // Big picture: one chosen photo across the wall ('' = a random one from the album)
     if (body.photo !== undefined) ss.photo = body.photo && photoPath(body.photo) ? String(body.photo) : '';
     if (body.album !== undefined) ss.album = str(body.album, 80).replace(/[\\/]/g, '');
@@ -1552,6 +1807,7 @@ async function api(req, res, parts) {
   // ---- Settings ----
   if (kind === 'settings' && method === 'PUT') {
     if (body.dailyRefresh !== undefined) state.settings.dailyRefresh = !!body.dailyRefresh;
+    if (body.tfnswKey !== undefined && !/^•/.test(body.tfnswKey)) { state.settings.tfnswKey = str(body.tfnswKey, 400).trim(); trains.at = 0; trains.netTried = 0; trains.error = ''; }
     if (body.videosDir !== undefined) {
       const dir = String(body.videosDir || '').trim();
       if (dir) {

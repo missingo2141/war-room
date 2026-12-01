@@ -2,6 +2,13 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.9.0 — 2026-12-01
+- **Red alert** (🚨 button at the top of the admin): every iPad pulses red and the light rolls down the wall, with a rising "whoop" alarm (once, repeating or silent) and an optional message. There's a **yellow alert** level too. **Stand down** clears it.
+- **Hazard countdown look** for timers: amber segment digits with hundredths, warning stripes, a draining bar, and it turns red and flashes as time runs out. Pick *Look: Hazard countdown* on a timer panel in any layout.
+- **Flight radar** screensaver: live aircraft around any place you choose (Find place…) and range (10–400 km), with altitude colours, trails, labels, emergency squawks in red and a "nearest" list. Free data from adsb.lol (adsb.fi as backup), no account.
+- **Sydney Trains live map** screensaver: every train on the real track map in each line's colour, easing between updates, with stations and a line legend. Views: inner Sydney, the whole network, or around a place. Needs a free Transport for NSW API key (Settings → Live data keys).
+- New **whoop** sound for timers and alarms. The demo reel now includes red alert, the hazard timer and the map screensavers.
+
 ## 1.8.1 — 2026-12-01
 - Demo is now a fast **demo reel** of about a minute (2–5 seconds a scene): clocks, dashboard, your layouts, a timer running out, an alarm ringing, then **every** screensaver (plus the two photo ones when you have photos). It plays once and hands the wall back, or tick **keep looping**. The admin bar shows the scene count as it plays.
 
