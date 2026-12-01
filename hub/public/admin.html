@@ -1324,10 +1324,10 @@ function drawCamera(){
   if (c.type === 'bambu') f = `
     <div class="row"><label class="f">Printer<select id="cm-model" onchange="camSync()">
         <option value="p1" ${c.model !== 'x1' ? 'selected' : ''}>P1P / P1S / A1 / A1 mini</option>
-        <option value="x1" ${c.model === 'x1' ? 'selected' : ''}>X1 / X1C / X1E / H2D / H2S / P2S</option></select></label>
+        <option value="x1" ${c.model === 'x1' ? 'selected' : ''}>X1 / X1C / X1E / X2D / H2D / H2S / H2C / P2S</option></select></label>
       <label class="f grow">Printer IP address<input id="cm-host" value="${esc(c.host || '')}" placeholder="192.168.1.50"></label></div>
     <div class="row">${secret('Access code', 'accessCode', "On the printer's screen: Settings → WLAN / Network → <b>Access Code</b>.")}</div>
-    <p class="muted">${c.model === 'x1' ? 'X1 / H2: switch on <b>LAN Mode Liveview</b> on the printer. Needs ffmpeg on the server (<code>install-windows.ps1 -Ffmpeg</code>).' : 'P1 / A1: built in, nothing to install. These cameras send about one picture a second.'}
+    <p class="muted">${c.model === 'x1' ? 'X1 / X2 / H2 / P2S: on the printer turn on <b>LAN Mode Liveview</b>. On newer firmware the camera only streams to other apps with <b>LAN Only mode</b> and <b>Developer Mode</b> on (Settings → WLAN), which disconnects the printer from Bambu Cloud and the Handy app. Needs ffmpeg on the server.' : 'P1 / A1: built in, nothing to install. These cameras send about one picture a second.'}
       Give the printer a fixed IP (DHCP reservation) so this keeps working.</p>`;
   else if (c.type === 'unifi') f = `
     <div class="row"><label class="f grow">Console address<input id="cm-host" value="${esc(c.host || '')}" placeholder="192.168.1.1"></label></div>
