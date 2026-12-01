@@ -140,6 +140,7 @@
     klaxon: function (c) { for (var i = 0; i < 3; i++) { tone(c, 220, i * 0.55, 0.4, 'sawtooth', 0.25); tone(c, 277, i * 0.55, 0.4, 'square', 0.14); } },
     pips: function (c) { for (var i = 0; i < 5; i++) tone(c, 1000, i, 0.1, 'sine', 0.4); tone(c, 1000, 5, 0.5, 'sine', 0.4); },
     arcade: function (c) { each([523, 659, 784, 1047, 1319, 1568, 2093], function (f, i) { tone(c, f, i * 0.06, 0.09, 'square', 0.18); }); },
+    whoop: function (c) { for (var i = 0; i < 2; i++) { tone(c, 380, i * 1.1, 0.75, 'sawtooth', 0.22, 1150); tone(c, 760, i * 1.1, 0.75, 'square', 0.08, 2300); } },
     silence: function (c) { tone(c, 1, 0, 0.05, 'sine', 0.0001); }
   };
   var samplesCache = {}, urlCache = {};
@@ -273,6 +274,36 @@
     updateAlert();
   }
 
+  // ---------- Red / yellow alert across the whole wall ----------
+  var raShown = null, raLastSound = 0, raSounds = 0;
+  function updateRedAlert() {
+    var ra = cfg && cfg.redAlert, el = $('redalert');
+    if (!ra) { if (raShown) { removeClass(body, 'redalert'); raShown = null; } return; }
+    var key = ra.level + '|' + ra.since + '|' + ra.text;
+    if (raShown !== key) {
+      raShown = key; raSounds = 0; raLastSound = 0;
+      el.className = ra.level === 'yellow' ? 'yellow' : '';
+      el.querySelector('.ra-title').innerHTML = ra.level === 'yellow' ? 'YELLOW ALERT' : 'RED ALERT';
+      setTxt(el.querySelector('.ra-sub'), ra.text || '');
+      // every iPad pulses in step (from the shared server clock); each row a beat later so the light rolls down the wall
+      var row = cfg.wall ? cfg.wall.row : 0, delay = -(((now() - row * 150) % 2000) / 1000) + 's';
+      each(el.querySelectorAll('.ra-glow, .ra-bar, .ra-side, .ra-title'), function (x) { x.style.webkitAnimationDelay = delay; x.style.animationDelay = delay; });
+      addClass(body, 'redalert');
+      fitRedAlert();
+    }
+    setTxt(el.querySelector('.ra-time'), hms((now() - ra.since) / 1000));
+    var t = Date.now(), maxPlays = ra.sound === 'repeat' ? 1e9 : ra.sound === 'once' ? 3 : 0;
+    if (raSounds < maxPlays && t - raLastSound > 2600) { raLastSound = t; raSounds++; playSound(ra.level === 'yellow' ? 'beep' : 'whoop'); }
+  }
+  function fitRedAlert() {
+    var el = $('redalert'), w = window.innerWidth, h = window.innerHeight, title = el.querySelector('.ra-title');
+    title.style.fontSize = '100px';
+    var tw = title.offsetWidth || 1;
+    title.style.fontSize = Math.max(24, Math.min(100 * (w * 0.84) / tw, h * 0.3)) + 'px';
+    var small = Math.max(11, Math.min(w * 0.032, h * 0.05)) + 'px';
+    each(el.querySelectorAll('.ra-kicker, .ra-sub, .ra-time'), function (x) { x.style.fontSize = small; });
+  }
+
   // ---------- Panels ----------
   function layoutMode(layout) {
     var n = layout.panels.length;
@@ -365,7 +396,7 @@
         if (!lastChime[key] || Date.now() - lastChime[key] > 10000) { lastChime[key] = Date.now(); playSound(p.chime); }
       }
     }
-    return showDigits(o, txt, p.label, bits.join('  ·  '), '', txt.replace(/[0-9 ]/g, '8'));
+    return showDigits(o, txt, p.label, bits.join('  \u00B7  '), '', txt.replace(/[0-9 ]/g, '8'));
   });
 
   // --- Shared game timer ---
@@ -394,6 +425,72 @@
     var h = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
     if (h > 0 || forceHours) return h + ':' + pad2(mm) + ':' + pad2(ss);
     return pad2(mm) + ':' + pad2(ss);
+  }
+
+  // ---------- Hazard-style countdown (a timer panel with style: hazard) ----------
+  var hzPanels = [];
+  TYPES.hazard = {
+    build: function (o) {
+      addClass(o.el, 'hz');
+      var segs = '';
+      for (var i = 0; i < 24; i++) segs += '<i></i>';
+      o.el.innerHTML = '<div class="hz-frame"><div class="hz-stripe"></div><div class="hz-head"><span class="hz-name"></span><span class="hz-state"></span></div>' +
+        '<div class="hz-main"><div class="hz-digits"><span class="hz-ghost"></span><span class="hz-lit"></span></div></div>' +
+        '<div class="hz-bar">' + segs + '</div><div class="hz-stripe"></div></div>';
+      o.hzName = o.el.querySelector('.hz-name'); o.hzState = o.el.querySelector('.hz-state');
+      o.hzGhost = o.el.querySelector('.hz-ghost'); o.hzLit = o.el.querySelector('.hz-lit');
+      o.hzSegs = o.el.querySelectorAll('.hz-bar i'); o.hzDigits = o.el.querySelector('.hz-digits');
+      hzPanels.push(o); hzLoop();
+    },
+    render: function (o, t) {
+      var tm = cfg.timers && cfg.timers[o.cfg.timerId];
+      if (!tm) { o.hzLit.innerHTML = '--:--<span class="hz-cs">:--</span>'; setTxt(o.hzName, 'NO TIMER'); return false; }
+      var elapsed = tm.accumulated + (tm.running ? t - tm.startedAt : 0), ms, done = false, urgent = false, frac = 1;
+      if (tm.mode === 'stopwatch') ms = Math.max(0, elapsed);
+      else {
+        ms = Math.max(0, tm.duration * 1000 - elapsed); done = ms <= 0;
+        urgent = tm.running && !done && ms <= tm.urgentAt * 1000;
+        frac = tm.duration ? ms / (tm.duration * 1000) : 0;
+      }
+      var cs = Math.floor(ms / 10) % 100, s = Math.floor(ms / 1000), h = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60;
+      var main = (h > 0 ? h + ':' + pad2(mm) : pad2(mm)) + ':' + pad2(ss), ghost = (h > 0 ? '8:88' : '88') + ':88';
+      var html = main + '<span class="hz-cs">:' + pad2(cs) + '</span>';
+      if (o.hzHtml !== html) { o.hzLit.innerHTML = html; o.hzHtml = html; }
+      if (o.hzGhostT !== ghost) { o.hzGhost.innerHTML = ghost + '<span class="hz-cs">:88</span>'; o.hzGhostT = ghost; o.hzFitted = false; }
+      setTxt(o.hzName, (tm.name || 'TIMER').toUpperCase());
+      setTxt(o.hzState, !tm.running ? (elapsed === 0 ? 'STANDBY' : done ? 'LIMIT' : 'HOLD') : done ? 'LIMIT' : urgent ? 'WARNING' : tm.mode === 'stopwatch' ? 'RUNNING' : 'ACTIVE');
+      toggleClass(o.el, 'urgent', urgent); toggleClass(o.el, 'done', done);
+      var lit = Math.ceil(frac * o.hzSegs.length);
+      if (o.hzLitSegs !== lit) { o.hzLitSegs = lit; for (var i = 0; i < o.hzSegs.length; i++) o.hzSegs[i].className = i < lit ? '' : 'off'; }
+      return !o.hzFitted;
+    },
+    fit: function (o) {
+      var main = o.el.querySelector('.hz-main'), w = main.clientWidth, h = main.clientHeight;
+      if (!w || !h) return;
+      o.hzDigits.style.fontSize = '100px';
+      var dw = o.hzDigits.offsetWidth || 1;
+      o.hzDigits.style.fontSize = Math.max(20, Math.min(100 * w * 0.92 / dw, h * 0.92)) + 'px';
+      var head = Math.max(10, Math.min(o.el.clientWidth * 0.035, o.el.clientHeight * 0.06));
+      o.el.querySelector('.hz-head').style.fontSize = head + 'px';
+      o.hzFitted = true;
+    }
+  };
+  // Hundredths need more than the normal 10 updates a second
+  var hzRunning = false;
+  function hzLoop() {
+    if (hzRunning) return;
+    hzRunning = true;
+    var last = 0;
+    (function frame() {
+      hzPanels = hzPanels.filter(function (o) { return o.el.parentNode; });
+      if (!hzPanels.length) { hzRunning = false; return; }
+      raf(frame);
+      var t = Date.now();
+      if (t - last < 40) return;
+      last = t;
+      var n = now();
+      each(hzPanels, function (o) { try { if (o.type.render(o, n)) o.type.fit(o); } catch (e) { /* keep going */ } });
+    })();
   }
 
   // --- Repeating spawn (fires at fixed minutes each hour) ---
@@ -443,15 +540,15 @@
     var when = tp ? DAYS[new Date(Date.UTC(tp.y, tp.mo, tp.d)).getUTCDay()] + ' ' + pad2(tp.d) + ' ' + MONTHS[tp.mo] + ' ' + tp.y + (tp.h || tp.mi ? ' ' + pad2(tp.h) + ':' + pad2(tp.mi) : '') : '';
     var txt, sub = when;
     if (p.format === 'days') { txt = String(days); sub = (days === 1 ? 'DAY' : 'DAYS') + '  +  ' + hms(rest); }
-    else if (p.format === 'weeks') { txt = Math.floor(days / 7) + 'w ' + (days % 7) + 'd'; sub = hms(rest) + '  ·  ' + when; }
+    else if (p.format === 'weeks') { txt = Math.floor(days / 7) + 'w ' + (days % 7) + 'd'; sub = hms(rest) + '  \u00B7  ' + when; }
     else if (p.format === 'hours') { txt = Math.floor(sec / 3600) + ':' + pad2(Math.floor(sec % 3600 / 60)) + ':' + pad2(sec % 60); }
     else if (p.format === 'ymd') {
       var nowP = partsOf(zoned(tz, t));
       var dd = reached ? { y: 0, m: 0, d: 0, rem: 0 } : ymdDiff(nowP, tp);
       txt = (dd.y ? dd.y + 'y ' : '') + (dd.y || dd.m ? dd.m + 'm ' : '') + dd.d + 'd';
-      sub = hms(dd.rem) + '  ·  ' + when;
+      sub = hms(dd.rem) + '  \u00B7  ' + when;
     } else { txt = days > 0 ? days + 'd ' + hms(rest) : hms(rest); }
-    return showDigits(o, txt, p.label, reached ? 'REACHED  ·  ' + when : sub);
+    return showDigits(o, txt, p.label, reached ? 'REACHED  \u00B7  ' + when : sub);
   });
 
   // --- Age / time since a date ---
@@ -468,8 +565,8 @@
     if (bday < today) bday = Date.UTC(ny + 1, bp.mo, bp.d);
     var until = Math.round((bday - today) / 86400000);
     var bdText = until === 0 ? 'HAPPY BIRTHDAY!' : 'NEXT BIRTHDAY IN ' + until + (until === 1 ? ' DAY' : ' DAYS');
-    if (p.format === 'years') { txt = (ms / (365.2425 * 86400000)).toFixed(8); sub = 'YEARS  ·  ' + bdText; }
-    else if (p.format === 'days') { txt = String(Math.floor(ms / 86400000)); sub = 'DAYS  ·  ' + bdText; }
+    if (p.format === 'years') { txt = (ms / (365.2425 * 86400000)).toFixed(8); sub = 'YEARS  \u00B7  ' + bdText; }
+    else if (p.format === 'days') { txt = String(Math.floor(ms / 86400000)); sub = 'DAYS  \u00B7  ' + bdText; }
     else if (p.format === 'seconds') { txt = String(Math.floor(ms / 1000)); sub = 'SECONDS'; }
     else {
       var dd = ymdDiff(bp, nowP);
@@ -557,7 +654,7 @@
           (today.rain != null && today.rain >= 10 ? '<span class="rn">RAIN ' + today.rain + '%</span>' : '')
         : '';
       var wind = u1 === 'F' ? Math.round(w.wind * 0.621) + ' MPH' : w.wind + ' KM/H';
-      setTxt(o.q('det'), p.showDetails !== false ? 'FEELS ' + toUnit(fC, u1) + '°' + u1 + '   ·   HUMIDITY ' + w.hum + '%   ·   WIND ' + wind : '');
+      setTxt(o.q('det'), p.showDetails !== false ? 'FEELS ' + toUnit(fC, u1) + '°' + u1 + '   \u00B7   HUMIDITY ' + w.hum + '%   \u00B7   WIND ' + wind : '');
       setTxt(o.q('label'), label);
       var fc = '';
       if (p.showForecast !== false && w.days) {
@@ -705,7 +802,7 @@
       setTxt(o.dow, DAYS_LONG[d.getUTCDay()]);
       setTxt(o.date, day + ' ' + MONTHS_LONG[mo] + ' ' + y);
       var doy = Math.floor((Date.UTC(y, mo, day) - Date.UTC(y, 0, 1)) / 86400000) + 1;
-      setTxt(o.dsub, 'WEEK ' + isoWeek(y, mo, day) + '  ·  DAY ' + doy + ' OF ' + (daysInMonth(y, 1) === 29 ? 366 : 365));
+      setTxt(o.dsub, 'WEEK ' + isoWeek(y, mo, day) + '  \u00B7  DAY ' + doy + ' OF ' + (daysInMonth(y, 1) === 29 ? 366 : 365));
       // Month grid, Monday first
       var first = (new Date(Date.UTC(y, mo, 1)).getUTCDay() + 6) % 7, dim = daysInMonth(y, mo);
       var html = '<table><tr>';
@@ -762,7 +859,7 @@
         day: [sod / 86400, pad2(Math.floor((86400 - sod) / 3600)) + 'H ' + pad2(Math.floor((86400 - sod) % 3600 / 60)) + 'M LEFT'],
         week: [(wd + sod / 86400) / 7, DAYS[d.getUTCDay()]],
         month: [(day - 1 + sod / 86400) / dim, MONTHS[mo] + ' ' + day + '/' + dim],
-        year: [(doy + sod / 86400) / yearDays, y + '  ·  ' + Math.ceil(yearDays - doy - sod / 86400) + ' DAYS LEFT']
+        year: [(doy + sod / 86400) / yearDays, y + '  \u00B7  ' + Math.ceil(yearDays - doy - sod / 86400) + ' DAYS LEFT']
       };
       var col = o.col;
       each(o.cfg.bars, function (b, i) {
@@ -909,8 +1006,8 @@
       o.el.innerHTML = '<div class="md"><div class="md-slot"></div><div class="md-title"></div><div class="md-msg"></div></div>';
       o.slot = o.el.querySelector('.md-slot'); o.title = o.el.querySelector('.md-title'); o.msg = o.el.querySelector('.md-msg');
       o.title.style.display = 'none'; mediaMsg(o, '');
-      var label = p.source === 'youtube' ? 'YOUTUBE' : p.source === 'twitch' ? 'TWITCH · ' + (p.channel || '').toUpperCase()
-        : p.source === 'folder' ? 'VIDEOS · ' + (p.folder || 'ALL') : p.source === 'url' ? 'STREAM' : niceName(p.file || '');
+      var label = p.source === 'youtube' ? 'YOUTUBE' : p.source === 'twitch' ? 'TWITCH \u00B7 ' + (p.channel || '').toUpperCase()
+        : p.source === 'folder' ? 'VIDEOS \u00B7 ' + (p.folder || 'ALL') : p.source === 'url' ? 'STREAM' : niceName(p.file || '');
       if (MIRROR) { // admin thumbnail: show what's playing, don't play it
         o.slot.innerHTML = p.source === 'youtube' && p.videoId ? '<img class="md-thumb" src="https://i.ytimg.com/vi/' + p.videoId + '/hqdefault.jpg">' : '';
         mediaMsg(o, '▶ ' + label);
@@ -1024,7 +1121,7 @@
       // Ask why (wrong access code, printer off, ffmpeg missing...) and show it
       xhr('GET', '/cam/' + encodeURIComponent(p.cameraId) + '/status', function (txt) {
         var st = {}; try { st = JSON.parse(txt); } catch (e) { /* ignore */ }
-        setTxt(o.msg, (o.cur ? 'RECONNECTING — ' : '') + (st.error || 'WAITING FOR THE CAMERA…').toUpperCase());
+        setTxt(o.msg, (o.cur ? 'RECONNECTING — ' : '') + (st.error || 'WAITING FOR THE CAMERA\u2026').toUpperCase());
         o.msg.style.display = '';
       }, function () {});
       setTimeout(function () { camNext(o); }, Math.min(10000, 1500 * o.fails));
@@ -1047,7 +1144,7 @@
     var n = layout.panels.length;
     var rows = mode === 'grid' ? Math.ceil(n / 2) : 1;
     each(layout.panels, function (p) {
-      var type = TYPES[p.type] || TYPES.message;
+      var type = (p.type === 'timer' && p.style === 'hazard' ? TYPES.hazard : TYPES[p.type]) || TYPES.message;
       var el = document.createElement('div');
       var colName = p.color;
       if (p.type === 'timer') { var tm = cfg.timers && cfg.timers[p.timerId]; colName = tm ? tm.color : 'red'; }
@@ -1074,9 +1171,10 @@
     each(panels, function (o) { if (o.type.render(o, t)) needFit = true; });
     if (needFit && !skipFit) fitAll();
     updateAlert();
+    updateRedAlert();
     soundHint();
   }
-  function fitAll() { each(panels, function (o) { try { o.type.fit(o); } catch (e) { /* ignore */ } }); if (alertShown) fitAlert(); }
+  function fitAll() { each(panels, function (o) { try { o.type.fit(o); } catch (e) { /* ignore */ } }); if (alertShown) fitAlert(); if (raShown) fitRedAlert(); }
 
   var resizeT = null;
   function onResize() {
@@ -1200,7 +1298,7 @@
       mode = cyc[Math.floor(Math.max(0, real) / 40) % cyc.length];
     }
     // photos change slowly and the 3D view is heavy: draw those less often
-    saverGap = mode === 'photowall' || mode === 'bigphoto' ? (cfg.saver.photo ? 500 : 80) : mode === 'fps' || mode === 'xmas' ? 50 : mode === 'fireplace' ? 40 : 32;
+    saverGap = mode === 'photowall' || mode === 'bigphoto' ? (cfg.saver.photo ? 500 : 80) : mode === 'fps' || mode === 'xmas' ? 50 : mode === 'fireplace' ? 40 : mode === 'flights' || mode === 'trains' ? 66 : 32;
     G.T = T; G.real = real; G.s = s; G.colr = colorOf(sv.color); G.text = sv.text || 'WAR ROOM';
     SAVERS[mode](c, G);
     c.restore();
@@ -1744,6 +1842,259 @@
       c.restore();
     });
   };
+
+  // ---------- Live data for the map screensavers (fetched from the hub, never straight from the internet) ----------
+  var live = { flights: null, flightsAt: 0, flightsBusy: false, trails: {}, trains: null, trainsAt: 0, trainsBusy: false, pos: {}, net: null, netBusy: false, netAt: 0, netImg: null, netKey: '' };
+  function pollJSON(kind, every, done) {
+    var k = kind + 'At', b = kind + 'Busy';
+    if (live[b] || Date.now() - live[k] < every) return;
+    live[b] = true; live[k] = Date.now();
+    xhr('GET', '/api/public/' + kind, function (txt) { live[b] = false; try { done(JSON.parse(txt)); } catch (e) { /* ignore */ } }, function () { live[b] = false; });
+  }
+  // flat-earth projection around a centre point, in km
+  function kmXY(lat, lon, c) { return [(lon - c.lon) * 111.32 * Math.cos(c.lat * Math.PI / 180), -(lat - c.lat) * 110.57]; }
+  function hudText(c, txt, x, y, size, color, align) {
+    c.font = '700 ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
+    c.textAlign = align || 'left'; c.textBaseline = 'top'; c.fillStyle = color; c.fillText(txt, x, y);
+  }
+  function ago(ms) { var s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's ago' : Math.round(s / 60) + 'm ago'; }
+  function altColor(ft, gnd) {
+    if (gnd || ft < 100) return '#9a9a9a';
+    var stops = [[0, [255, 200, 40]], [5000, [120, 255, 90]], [15000, [40, 220, 255]], [30000, [90, 120, 255]], [42000, [220, 90, 255]]];
+    for (var i = 1; i < stops.length; i++) if (ft <= stops[i][0]) {
+      var a = stops[i - 1], b = stops[i], u = (ft - a[0]) / (b[0] - a[0]);
+      return 'rgb(' + Math.round(a[1][0] + (b[1][0] - a[1][0]) * u) + ',' + Math.round(a[1][1] + (b[1][1] - a[1][1]) * u) + ',' + Math.round(a[1][2] + (b[1][2] - a[1][2]) * u) + ')';
+    }
+    return 'rgb(220,90,255)';
+  }
+  function planeShape(c, x, y, size, trk, color) {
+    c.save(); c.translate(x, y); c.rotate(trk * Math.PI / 180); c.scale(size / 20, size / 20);
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(0, -10); c.lineTo(1.6, -6); c.lineTo(1.6, -2); c.lineTo(10, 3); c.lineTo(10, 5); c.lineTo(1.6, 2.5); c.lineTo(1.2, 7);
+    c.lineTo(4, 9); c.lineTo(4, 10.5); c.lineTo(0, 9.5); c.lineTo(-4, 10.5); c.lineTo(-4, 9); c.lineTo(-1.2, 7); c.lineTo(-1.6, 2.5);
+    c.lineTo(-10, 5); c.lineTo(-10, 3); c.lineTo(-1.6, -2); c.lineTo(-1.6, -6); c.closePath(); c.fill();
+    c.restore();
+  }
+  SAVERS.flights = function (c, G) {
+    var W = G.W, H = G.H, i;
+    pollJSON('flights', 5000, function (d) {
+      live.flights = d; live.flightsOff = d.now - Date.now();
+      // keep a short trail behind each plane
+      var seen = {};
+      each(d.ac, function (a) { seen[a.hex] = 1; var tr = live.trails[a.hex] || (live.trails[a.hex] = []); var l = tr[tr.length - 1]; if (!l || l[0] !== a.lat || l[1] !== a.lon) tr.push([a.lat, a.lon]); if (tr.length > 40) tr.shift(); });
+      for (var h in live.trails) if (!seen[h]) delete live.trails[h];
+    });
+    var d = live.flights;
+    c.fillStyle = '#01060a'; c.fillRect(G.x0, G.y0, G.cw, G.ch);
+    var cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 * 0.94;
+    // range rings, crosshair, compass
+    var range = d ? d.rangeKm : 60, step = range > 200 ? 100 : range > 80 ? 50 : range > 30 ? 20 : range > 12 ? 5 : 2;
+    var k = R / range;
+    c.strokeStyle = 'rgba(60,255,140,0.22)'; c.lineWidth = W * 0.0012;
+    for (var rr = step; rr <= range; rr += step) { c.beginPath(); c.arc(cx, cy, rr * k, 0, Math.PI * 2); c.stroke(); hudText(c, rr + ' km', cx + W * 0.012, cy - rr * k + 4, W * 0.011, 'rgba(60,255,140,0.45)'); }
+    c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
+    each([['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]], function (q) { hudText(c, q[0], cx + q[1] * (R + W * 0.012), cy + q[2] * (R + W * 0.012) - W * 0.009, W * 0.018, 'rgba(60,255,140,0.7)', 'center'); });
+    // radar sweep
+    var ang = (G.real * 0.6) % (Math.PI * 2);
+    for (i = 0; i < 18; i++) {
+      c.fillStyle = 'rgba(40,255,120,' + (0.11 * (1 - i / 18)) + ')';
+      c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, ang - (i + 1) * 0.035, ang - i * 0.035); c.closePath(); c.fill();
+    }
+    // home
+    c.fillStyle = '#ff4040'; c.beginPath(); c.arc(cx, cy, W * 0.005, 0, Math.PI * 2); c.fill();
+    if (d) hudText(c, d.center.label.toUpperCase(), cx + W * 0.008, cy + W * 0.004, W * 0.012, '#ff8080');
+    if (!d) { hudText(c, 'LOADING FLIGHTS\u2026', cx, cy + H * 0.05, W * 0.025, '#3cff8c', 'center'); return; }
+    var t = Date.now() + (live.flightsOff || 0), size = W * 0.022, near = [];
+    each(d.ac, function (a) {
+      // glide forward from the last report so planes move smoothly between updates
+      var dt = Math.min(25, Math.max(0, (t - a.t) / 1000)), dist = (a.gnd ? 0 : a.gs) * 1.852 / 3600 * dt;
+      var p = kmXY(a.lat, a.lon, d.center), rad = a.trk * Math.PI / 180;
+      var px = p[0] + Math.sin(rad) * dist, py = p[1] - Math.cos(rad) * dist, r = Math.sqrt(px * px + py * py);
+      if (r > range * 1.08) return;
+      var x = cx + px * k, y = cy + py * k, col = altColor(a.alt, a.gnd);
+      near.push({ a: a, r: r });
+      if (x < G.x0 - 120 || x > G.x0 + G.cw + 120 || y < G.y0 - 120 || y > G.y0 + G.ch + 120) return;
+      var tr = live.trails[a.hex];
+      if (tr && tr.length > 1) {
+        c.strokeStyle = col; c.lineWidth = W * 0.0015; c.globalAlpha = 0.45; c.beginPath();
+        for (var j = 0; j < tr.length; j++) { var q = kmXY(tr[j][0], tr[j][1], d.center); if (j) c.lineTo(cx + q[0] * k, cy + q[1] * k); else c.moveTo(cx + q[0] * k, cy + q[1] * k); }
+        c.lineTo(x, y); c.stroke(); c.globalAlpha = 1;
+      }
+      var emer = /^(7500|7600|7700)$/.test(a.sq);
+      planeShape(c, x, y, size, a.trk, emer ? '#ff3030' : col);
+      if (d.labels) {
+        hudText(c, a.cs || a.hex, x + size * 0.7, y - size * 0.55, W * 0.0115, emer ? '#ff5050' : '#ffffff');
+        hudText(c, (a.gnd ? 'GND' : a.alt >= 18000 ? 'FL' + Math.round(a.alt / 100) : Math.round(a.alt / 100) * 100 + 'ft') + (a.vr > 400 ? ' \u25B2' : a.vr < -400 ? ' \u25BC' : '') + '  ' + Math.round(a.gs) + 'kt' + (a.type ? '  ' + a.type : ''),
+          x + size * 0.7, y - size * 0.55 + W * 0.0135, W * 0.0095, col);
+      }
+    });
+    // header and the nearest planes (top-left and bottom-right corners of the wall)
+    hudText(c, 'FLIGHT RADAR', W * 0.02, H * 0.015, W * 0.026, '#3cff8c');
+    hudText(c, d.center.label.toUpperCase() + '  \u00B7  ' + range + ' KM  \u00B7  ' + near.length + ' AIRCRAFT', W * 0.02, H * 0.015 + W * 0.032, W * 0.013, 'rgba(255,255,255,0.75)');
+    hudText(c, d.error ? 'DATA ERROR: ' + d.error : 'UPDATED ' + ago(Date.now() + (live.flightsOff || 0) - d.at).toUpperCase() + (d.source ? '  \u00B7  ' + d.source.toUpperCase() : ''), W * 0.02, H * 0.015 + W * 0.052, W * 0.01, d.error ? '#ff6060' : 'rgba(255,255,255,0.45)');
+    near.sort(function (a, b) { return a.r - b.r; });
+    var lx = W * 0.62, ly = H * 0.86, lh = W * 0.017;
+    hudText(c, 'NEAREST', lx, ly - lh * 1.4, W * 0.012, '#3cff8c');
+    each(near.slice(0, 6), function (n, ix) {
+      var a = n.a;
+      hudText(c, (a.cs || a.hex), lx, ly + ix * lh, W * 0.012, '#fff');
+      hudText(c, (a.type || '') , lx + W * 0.1, ly + ix * lh, W * 0.012, 'rgba(255,255,255,0.6)');
+      hudText(c, (a.gnd ? 'GND' : Math.round(a.alt) + ' ft'), lx + W * 0.17, ly + ix * lh, W * 0.012, altColor(a.alt, a.gnd));
+      hudText(c, n.r.toFixed(1) + ' km', lx + W * 0.27, ly + ix * lh, W * 0.012, 'rgba(255,255,255,0.6)');
+    });
+  };
+
+  function haloText(c, txt, x, y, size, color, weight, align) {
+    c.font = (weight || 700) + ' ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
+    c.textAlign = align || 'left'; c.textBaseline = 'middle';
+    c.lineJoin = 'round'; c.lineWidth = size * 0.32; c.strokeStyle = 'rgba(4,7,13,0.92)'; c.strokeText(txt, x, y);
+    c.fillStyle = color; c.fillText(txt, x, y);
+    return c.measureText(txt).width;
+  }
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r); c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
+    c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r); c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r); c.closePath();
+  }
+  var TRAIN_VIEWS = { city: { lat: -33.8735, lon: 151.1895, range: 3.4 }, inner: { lat: -33.8790, lon: 151.1450, range: 11 }, network: { lat: -33.80, lon: 151.00, range: 58 } };
+  SAVERS.trains = function (c, G) {
+    var W = G.W, H = G.H;
+    pollJSON('trains', 8000, function (d) {
+      var t = Date.now(), keep = {};
+      // each train eases from where it's drawn now to its new position
+      each(d.trains || [], function (tr) {
+        keep[tr.id] = 1;
+        var p = live.pos[tr.id];
+        if (!p) live.pos[tr.id] = { lat: tr.lat, lon: tr.lon, flat: tr.lat, flon: tr.lon, t0: t, tr: tr };
+        else { var cur = trainAt(p, t); p.flat = cur[0]; p.flon = cur[1]; p.lat = tr.lat; p.lon = tr.lon; p.t0 = t; p.tr = tr; }
+      });
+      for (var id in live.pos) if (!keep[id]) delete live.pos[id];
+      live.trains = d;
+      if (d.netReady && (!live.net || live.net.builtAt !== d.netBuiltAt) && !live.netBusy && Date.now() - live.netAt > 30000) {
+        live.netBusy = true; live.netAt = Date.now();
+        xhr('GET', '/api/public/trains/network', function (txt) { live.netBusy = false; try { live.net = JSON.parse(txt); live.netKey = ''; } catch (e) { /* ignore */ } }, function () { live.netBusy = false; });
+      }
+    });
+    var d = live.trains;
+    c.fillStyle = '#04070d'; c.fillRect(G.x0, G.y0, G.cw, G.ch);
+    if (!d) { hudText(c, 'LOADING SYDNEY TRAINS\u2026', W / 2, H / 2, W * 0.025, '#ffffff', 'center'); return; }
+    var conf = d.conf, v = conf.view === 'custom' ? { lat: conf.lat, lon: conf.lon, range: conf.rangeKm } : TRAIN_VIEWS[conf.view] || TRAIN_VIEWS.inner;
+    var centre = { lat: v.lat, lon: v.lon }, range = v.range;
+    var k = Math.min(W, H) / 2 / range, cx = W / 2, cy = H / 2;
+    function XY(lat, lon) { var p = kmXY(lat, lon, centre); return [cx + p[0] * k, cy + p[1] * k]; }
+    var close = range <= 6, mid = range <= 16;
+    var net = live.net, legend = (net && net.legend) || d.legend || {};
+    // the track map and station names are drawn once into an image, then reused every frame
+    var nk = net ? [net.builtAt, centre.lat, centre.lon, range, G.col, G.row, saverCanvas.width, saverCanvas.height, conf.stations].join('|') : '';
+    if (net && live.netKey !== nk) {
+      var off = document.createElement('canvas'); off.width = saverCanvas.width; off.height = saverCanvas.height;
+      var oc = off.getContext('2d');
+      oc.setTransform(G.s * sdpr, 0, 0, G.s * sdpr, (window.innerWidth - G.cw * G.s) / 2 * sdpr - G.x0 * G.s * sdpr, (window.innerHeight - G.ch * G.s) / 2 * sdpr - G.y0 * G.s * sdpr);
+      oc.lineCap = 'round'; oc.lineJoin = 'round';
+      var lw = W * (close ? 0.0075 : mid ? 0.0055 : 0.0042);
+      each(net.lines, function (ln) {
+        oc.strokeStyle = ln.c; oc.globalAlpha = 0.9; oc.lineWidth = lw; oc.beginPath();
+        each(ln.p, function (pt, ix) { var q = XY(pt[0], pt[1]); if (ix) oc.lineTo(q[0], q[1]); else oc.moveTo(q[0], q[1]); });
+        oc.stroke();
+      });
+      oc.globalAlpha = 1;
+      if (conf.stations) {
+        var placed = [], pad = W * 0.003;
+        var fits = function (b) { for (var i = 0; i < placed.length; i++) { var o = placed[i]; if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return false; } return true; };
+        var list = net.stations.slice().sort(function (a, b) { return (b.m || 0) - (a.m || 0) || (b.l ? b.l.length : 0) - (a.l ? a.l.length : 0); });
+        each(list, function (st) {
+          var q = XY(st.lat, st.lon), major = !!st.m;
+          if (q[0] < G.x0 - 300 || q[0] > G.x0 + G.cw + 300 || q[1] < G.y0 - 100 || q[1] > G.y0 + G.ch + 100) return;
+          if (!major && !mid) { oc.fillStyle = '#fff'; oc.beginPath(); oc.arc(q[0], q[1], W * 0.0022, 0, Math.PI * 2); oc.fill(); return; }
+          // marker: interchanges get a bold white capsule, other stations a ring
+          var r = W * (major ? (close ? 0.009 : 0.0068) : (close ? 0.0045 : 0.0032));
+          if (major) { oc.fillStyle = '#ffffff'; oc.strokeStyle = '#04070d'; oc.lineWidth = r * 0.45; roundRect(oc, q[0] - r * 1.3, q[1] - r, r * 2.6, r * 2, r); oc.fill(); oc.stroke(); }
+          else { oc.fillStyle = '#04070d'; oc.strokeStyle = '#ffffff'; oc.lineWidth = r * 0.6; oc.beginPath(); oc.arc(q[0], q[1], r, 0, Math.PI * 2); oc.fill(); oc.stroke(); }
+          var own = [q[0] - r * 1.4, q[1] - r * 1.1, q[0] + r * 1.4, q[1] + r * 1.1];
+          // name (and line badges for interchanges), in the first free spot around the marker
+          var size = W * (major ? (close ? 0.019 : mid ? 0.015 : 0.012) : (close ? 0.013 : 0.0095));
+          oc.font = (major ? 800 : 600) + ' ' + size + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          var tw = oc.measureText(major ? st.n.toUpperCase() : st.n).width, bh = size * 0.95, badges = major && st.l && st.l.length && (mid || conf.view === 'network') ? st.l : [];
+          var bw = 0; each(badges, function (b) { bw += size * 0.62 * (b.length * 0.62 + 0.7) + size * 0.15; });
+          var boxW = Math.max(tw, bw), boxH = size + (badges.length ? bh + size * 0.25 : 0);
+          var spots = [[r * 1.6, -size * 0.5], [-r * 1.6 - boxW, -size * 0.5], [-boxW / 2, -r - boxH - pad], [-boxW / 2, r + pad]];
+          for (var si = 0; si < spots.length; si++) {
+            var bx = q[0] + spots[si][0], by = q[1] + spots[si][1], box = [bx - pad, by - pad, bx + boxW + pad, by + boxH + pad];
+            if (!fits(box)) continue;
+            placed.push(box, own);
+            haloText(oc, major ? st.n.toUpperCase() : st.n, bx, by + size * 0.5, size, major ? '#ffffff' : 'rgba(255,255,255,0.72)', major ? 800 : 600);
+            var x = bx;
+            each(badges, function (b) {
+              var w = size * 0.62 * (b.length * 0.62 + 0.7), col = (legend[b] && legend[b].c) || '#888';
+              oc.fillStyle = col; roundRect(oc, x, by + size + size * 0.2, w, bh * 0.85, bh * 0.2); oc.fill();
+              oc.fillStyle = '#fff'; oc.font = '800 ' + (size * 0.6) + 'px "Helvetica Neue", Arial, sans-serif'; oc.textAlign = 'center'; oc.textBaseline = 'middle';
+              oc.fillText(b, x + w / 2, by + size + size * 0.2 + bh * 0.43);
+              x += w + size * 0.15;
+            });
+            own = null;
+            break;
+          }
+          if (own) placed.push(own);
+        });
+      }
+      live.netImg = off; live.netKey = nk;
+    }
+    if (net && live.netImg) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(live.netImg, 0, 0); c.restore(); }
+    // trains, and interchanges that have a train in the platform right now
+    var t = Date.now(), counts = {}, n = 0, r = W * (close ? 0.0085 : mid ? 0.0072 : 0.006), drawn = [], tags = [];
+    for (var id in live.pos) {
+      var p = live.pos[id], at = trainAt(p, t), q = XY(at[0], at[1]), tr = p.tr;
+      counts[tr.line || '?'] = (counts[tr.line || '?'] || 0) + 1; n++;
+      drawn.push([at[0], at[1], tr]);
+      if (q[0] < G.x0 - 60 || q[0] > G.x0 + G.cw + 60 || q[1] < G.y0 - 60 || q[1] > G.y0 + G.ch + 60) continue;
+      c.fillStyle = tr.c; c.globalAlpha = 0.25; c.beginPath(); c.arc(q[0], q[1], r * 1.8, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
+      c.save(); c.translate(q[0], q[1]); c.rotate((tr.brg || 0) * Math.PI / 180);
+      c.fillStyle = tr.c; c.strokeStyle = '#fff'; c.lineWidth = W * 0.0016;
+      c.beginPath(); c.moveTo(0, -r * 1.7); c.lineTo(r, -r * 0.3); c.lineTo(r, r); c.lineTo(-r, r); c.lineTo(-r, -r * 0.3); c.closePath(); c.fill(); c.stroke();
+      c.restore();
+      if (mid && tr.line) {
+        var dest = (tr.label.match(/ to (.+)$/) || [])[1];
+        // skip a label that would land on another train's label
+        var tag = tr.line + (close && dest ? ' \u2192 ' + dest : ''), ts = W * (close ? 0.011 : 0.0095), tx = q[0] + r * 1.5, ty = q[1] - r * 1.4;
+        var tb = [tx, ty - ts * 0.6, tx + ts * 0.58 * tag.length, ty + ts * 0.6], clash = false;
+        for (var ti = 0; ti < tags.length && !clash; ti++) { var o = tags[ti]; clash = tb[0] < o[2] && tb[2] > o[0] && tb[1] < o[3] && tb[3] > o[1]; }
+        if (!clash) { tags.push(tb); haloText(c, tag, tx, ty, ts, '#ffffff', 700); }
+      }
+    }
+    if (net && conf.stations) {
+      var pulse = 0.5 + 0.5 * Math.sin(G.real * 4);
+      each(net.stations, function (st) {
+        if (!st.m) return;
+        for (var i = 0; i < drawn.length; i++) {
+          var dk = kmXY(drawn[i][0], drawn[i][1], st);
+          if (dk[0] * dk[0] + dk[1] * dk[1] < 0.09) {
+            var q = XY(st.lat, st.lon);
+            c.strokeStyle = drawn[i][2].c; c.globalAlpha = 0.35 + 0.5 * pulse; c.lineWidth = W * 0.0025;
+            c.beginPath(); c.arc(q[0], q[1], W * (close ? 0.02 : 0.014) * (1 + 0.25 * pulse), 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
+            return;
+          }
+        }
+      });
+    }
+    // header and legend
+    hudText(c, 'SYDNEY TRAINS  \u00B7  LIVE', W * 0.02, H * 0.015, W * 0.026, '#ffffff');
+    var status = d.nokey ? d.error : d.error ? 'DATA ERROR: ' + d.error : n + ' TRAINS  \u00B7  UPDATED ' + ago(t - d.at).toUpperCase() + (d.netReady ? '' : d.netError ? '  \u00B7  TRACK MAP: ' + d.netError : '  \u00B7  TRACK MAP DOWNLOADING\u2026');
+    hudText(c, status, W * 0.02, H * 0.015 + W * 0.032, W * 0.012, d.error ? '#ff7070' : 'rgba(255,255,255,0.7)');
+    var keys = []; for (var ln in legend) keys.push(ln);
+    keys.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+    var lx = W * 0.02, lh = W * 0.019, ly = H * 0.985 - Math.min(8, keys.length) * lh, colW = W * 0.12;
+    c.fillStyle = 'rgba(4,7,13,0.75)'; c.fillRect(lx - W * 0.008, ly - W * 0.008, colW * Math.ceil(Math.min(24, keys.length) / 8) + W * 0.01, Math.min(8, keys.length) * lh + W * 0.012);
+    each(keys.slice(0, 24), function (ln, ix) {
+      var x = lx + Math.floor(ix / 8) * colW, y = ly + (ix % 8) * lh;
+      c.fillStyle = legend[ln].c; roundRect(c, x, y + lh * 0.12, lh * 1.5, lh * 0.7, lh * 0.15); c.fill();
+      c.fillStyle = '#fff'; c.font = '800 ' + (lh * 0.45) + 'px "Helvetica Neue", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ln, x + lh * 0.75, y + lh * 0.48);
+      hudText(c, counts[ln] ? counts[ln] + ' running' : '', x + lh * 1.75, y + lh * 0.1, W * 0.0105, 'rgba(255,255,255,0.8)');
+    });
+  };
+  function trainAt(p, t) {
+    var u = Math.min(1, (t - p.t0) / 8000);
+    return [p.flat + (p.lat - p.flat) * u, p.flon + (p.lon - p.flon) * u];
+  }
 
   function updateSaver() {
     var want = !!(cfg && cfg.saver && cfg.saver.active && cfg.wall);

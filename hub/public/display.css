@@ -332,3 +332,60 @@ body.mirror #mute, body.mirror #status{ display: none !important; }
   font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 600; letter-spacing: 0.12em; color: rgba(255,255,255,0.8);
   background: rgba(0,0,0,0.6); padding: 0.6em; border-radius: 0.4em;
 }
+
+/* ---------- Red / yellow alert: the whole wall pulses together ---------- */
+#redalert{ position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 52; display: none; background: #000; overflow: hidden; --ra: 255,32,24; }
+body.redalert #redalert{ display: block; }
+#redalert.yellow{ --ra: 255,190,20; }
+#redalert .ra-glow{ position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,32,24,0.28); background: rgba(var(--ra),0.28); }
+#redalert .ra-bar{ position: absolute; left: 0; right: 0; height: 13%; background: rgb(255,32,24); background: rgb(var(--ra)); box-shadow: 0 0 40px rgba(255,32,24,0.9); }
+#redalert .ra-top{ top: 0; } #redalert .ra-bottom{ bottom: 0; }
+#redalert .ra-side{ position: absolute; top: 18%; bottom: 18%; width: 4%; background: rgb(255,32,24); background: rgb(var(--ra)); }
+#redalert .ra-left{ left: 0; } #redalert .ra-right{ right: 0; }
+#redalert .ra-glow, #redalert .ra-bar, #redalert .ra-side{ -webkit-animation: rapulse 2s ease-in-out infinite; animation: rapulse 2s ease-in-out infinite; }
+#redalert .ra-side{ -webkit-animation-name: rapulse2; animation-name: rapulse2; }
+#redalert .ra-body{ position: absolute; top: 13%; bottom: 13%; left: 4%; right: 4%; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center; text-align: center; }
+#redalert .ra-title{ font-family: "digital", monospace; white-space: nowrap; line-height: 1; color: rgb(255,60,50); color: rgb(var(--ra));
+  text-shadow: 0 0 24px rgba(255,32,24,0.9), 0 0 60px rgba(255,32,24,0.7); -webkit-animation: ratext 2s ease-in-out infinite; animation: ratext 2s ease-in-out infinite; }
+#redalert.yellow .ra-title{ text-shadow: 0 0 24px rgba(255,190,20,0.9), 0 0 60px rgba(255,190,20,0.6); }
+#redalert .ra-kicker, #redalert .ra-sub, #redalert .ra-time{ font: 700 14px "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.5em; color: #fff; margin: 0.5em 0; }
+#redalert .ra-time{ font-family: "digital", monospace; letter-spacing: 0.12em; color: rgba(255,255,255,0.7); }
+@-webkit-keyframes rapulse{ 0%,100%{ opacity: 0.12; } 50%{ opacity: 1; } }
+@keyframes rapulse{ 0%,100%{ opacity: 0.12; } 50%{ opacity: 1; } }
+@-webkit-keyframes rapulse2{ 0%,100%{ opacity: 1; } 50%{ opacity: 0.1; } }
+@keyframes rapulse2{ 0%,100%{ opacity: 1; } 50%{ opacity: 0.1; } }
+@-webkit-keyframes ratext{ 0%,100%{ opacity: 0.6; } 50%{ opacity: 1; } }
+@keyframes ratext{ 0%,100%{ opacity: 0.6; } 50%{ opacity: 1; } }
+
+/* ---------- Hazard-style countdown timer ---------- */
+.p-timer.hz{ background: #000 !important; padding: 0; }
+.hz-frame{ position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; }
+.hz-stripe{ height: 7%; min-height: 8px;
+  background-image: -webkit-repeating-linear-gradient(-45deg, #ff9a00 0, #ff9a00 14px, #000 14px, #000 28px);
+  background-image: repeating-linear-gradient(-45deg, #ff9a00 0, #ff9a00 14px, #000 14px, #000 28px); }
+.hz-head{ display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: justify; -webkit-justify-content: space-between; justify-content: space-between;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center; padding: 1.5% 4%; font: 800 14px "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.3em; color: #ff9a00; }
+.hz-state{ border: 2px solid #ff9a00; padding: 0.15em 0.6em; letter-spacing: 0.25em; }
+.hz-main{ -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; position: relative; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; -webkit-box-align: center; -webkit-align-items: center; align-items: center; }
+.hz-digits{ position: relative; font-family: "digital", monospace; white-space: nowrap; line-height: 1; }
+.hz-ghost{ position: absolute; left: 0; top: 0; color: rgba(255,140,0,0.09); }
+.hz-lit{ position: relative; color: #ff9a00; text-shadow: 0 0 14px rgba(255,140,0,0.8), 0 0 34px rgba(255,110,0,0.5); }
+.hz-cs{ font-size: 0.5em; }
+.hz-bar{ display: -webkit-box; display: -webkit-flex; display: flex; height: 5%; min-height: 6px; margin: 0 4% 3%; }
+.hz-bar i{ -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; margin: 0 1px; background: #ff9a00; box-shadow: 0 0 6px rgba(255,140,0,0.7); }
+.hz-bar i.off{ background: rgba(255,140,0,0.1); box-shadow: none; }
+.p-timer.hz.urgent .hz-lit, .p-timer.hz.done .hz-lit{ color: #ff2a1a; text-shadow: 0 0 14px rgba(255,30,20,0.9), 0 0 34px rgba(255,30,20,0.6); }
+.p-timer.hz.urgent .hz-head, .p-timer.hz.done .hz-head{ color: #ff2a1a; }
+.p-timer.hz.urgent .hz-state, .p-timer.hz.done .hz-state{ border-color: #ff2a1a; -webkit-animation: alertflash 0.5s steps(1) infinite; animation: alertflash 0.5s steps(1) infinite; }
+.p-timer.hz.urgent .hz-stripe, .p-timer.hz.done .hz-stripe{
+  background-image: -webkit-repeating-linear-gradient(-45deg, #ff2a1a 0, #ff2a1a 14px, #000 14px, #000 28px);
+  background-image: repeating-linear-gradient(-45deg, #ff2a1a 0, #ff2a1a 14px, #000 14px, #000 28px); }
+.p-timer.hz.urgent .hz-bar i{ background: #ff2a1a; } .p-timer.hz.done .hz-lit{ -webkit-animation: alertflash 0.8s steps(1) infinite; animation: alertflash 0.8s steps(1) infinite; }
+/* yellow without relying on CSS variables (older iPads) */
+#redalert.yellow .ra-glow{ background: rgba(255,190,20,0.22); }
+#redalert.yellow .ra-bar, #redalert.yellow .ra-side{ background: rgb(255,190,20); box-shadow: 0 0 40px rgba(255,190,20,0.8); }
+#redalert.yellow .ra-title{ color: rgb(255,200,40); }

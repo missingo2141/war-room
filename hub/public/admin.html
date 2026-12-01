@@ -41,6 +41,8 @@
   .item.collapsed .caret{ transform:rotate(-90deg); }
   .hiddenlays{ margin-top:12px; }
   .hiddenlays summary{ cursor:pointer; color:var(--muted); font-size:13px; }
+  .ra-on{ animation: raflash 1s steps(1) infinite; }
+  @keyframes raflash{ 50%{ opacity: .45; } }
   .demobar{ display:flex; align-items:center; gap:10px; padding:10px 14px; margin-bottom:12px; border:1px solid #6b5a1e; background:rgba(255,200,60,0.08); border-radius:10px; }
   h3{ font-size:12px; letter-spacing:0.2em; text-transform:uppercase; color:var(--muted); margin:18px 0 8px; }
   .grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
@@ -142,6 +144,7 @@
   <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
   <button class="small" onclick="sendAlert()">⚠ Send alert</button>
+  <button class="small" id="ra-btn" onclick="redAlertDialog()">🚨 Red alert</button>
   <div class="clock" id="hdr-clock">--:--:--</div>
 </header>
 <div id="alert-bar"></div>
@@ -247,15 +250,29 @@
       <div class="card">
         <h3 style="margin-top:0">2 · Screensaver across the wall</h3>
         <div class="row">
-          <label class="f grow">Animation<select id="s-mode">
+          <label class="f grow">Animation<select id="s-mode" onchange="saverExtras()">
             <option value="cycle">Cycle through all</option><option value="bigclock">Giant clock</option><option value="marquee">Scrolling ticker</option>
             <option value="bounce">Bouncing logo</option><option value="radar">Radar sweep</option><option value="starfield">Warp starfield</option>
             <option value="rain">Digital rain</option><option value="wave">Colour waves</option>
             <option value="photowall">Photo wall (a different photo per screen)</option><option value="bigphoto">Big picture (one photo across the wall)</option>
             <option value="fps">Retro FPS (Doom-style walk-through)</option>
-            <option value="xmas">Christmas tree</option><option value="fireplace">Fireplace</option></select></label>
+            <option value="xmas">Christmas tree</option><option value="fireplace">Fireplace</option>
+            <option value="flights">Flight radar (live planes)</option><option value="trains">Sydney Trains live map</option></select></label>
           <label class="f">Colour<select id="s-color"></select></label>
           <label class="f">Speed<input type="number" id="s-speed" min="0.2" max="4" step="0.1" style="width:70px"></label>
+        </div>
+        <div id="s-flights" style="display:none">
+          <div class="row"><label class="f grow">Radar centred on<input id="sf-label"></label><button class="small" onclick="pickFlightPlace()">Find place…</button>
+            <label class="f">Range<select id="sf-range"><option value="10">10 km</option><option value="25">25 km</option><option value="40">40 km</option><option value="60">60 km</option><option value="100">100 km</option><option value="150">150 km</option><option value="250">250 km</option><option value="400">400 km</option></select></label>
+            <label class="row muted"><input type="checkbox" id="sf-labels"> flight labels</label></div>
+          <p class="muted">Live aircraft from the free adsb.lol community network (adsb.fi as a backup), no account needed. <span id="sf-status"></span></p>
+        </div>
+        <div id="s-trains" style="display:none">
+          <div class="row"><label class="f">Map shows<select id="tr-view" onchange="saverExtras()"><option value="city">City close-up (CBD)</option><option value="inner">Inner Sydney</option><option value="network">The whole network</option><option value="custom">Around a place…</option></select></label>
+            <label class="row muted"><input type="checkbox" id="tr-stations"> stations</label></div>
+          <div class="row" id="tr-custom"><label class="f grow">Centred on<input id="tr-label"></label><button class="small" onclick="pickTrainPlace()">Find place…</button>
+            <label class="f">Range<select id="tr-range"><option value="5">5 km</option><option value="10">10 km</option><option value="15">15 km</option><option value="20">20 km</option><option value="30">30 km</option><option value="50">50 km</option><option value="80">80 km</option></select></label></div>
+          <p class="muted">Every Sydney Trains service, updated about every 15 seconds, on the real track map in each line's colour. <span id="tr-status"></span></p>
         </div>
         <div class="row"><label class="f grow">Ticker / logo text<input id="s-text"></label></div>
         <div class="row"><label class="f grow">Big picture shows<select id="s-photo"></select></label></div>
@@ -301,6 +318,12 @@
       <div class="row"><button class="primary" onclick="saveSettings()">Save</button>
         <span class="muted">Displays marked "ignore schedule" are left alone. The home timezone is used for alarms, schedules and panels with no timezone set.</span></div>
     </div>
+    <div class="card" style="max-width:760px;margin-top:12px">
+      <h3 style="margin-top:0">Live data keys</h3>
+      <div class="row"><label class="f grow">Transport for NSW API key (for the Sydney Trains map)<input id="set-tfnsw" placeholder="paste your key" autocomplete="off"></label>
+        <button class="primary" onclick="saveTfnsw()">Save key</button></div>
+      <p class="muted">Free: create an account at <a href="https://opendata.transport.nsw.gov.au" target="_blank" rel="noopener">opendata.transport.nsw.gov.au</a>, then click your profile icon → <b>API Tokens</b> → create a token, and paste it here. The flight radar needs no key.</p>
+    </div>
     <div class="card" style="max-width:760px;margin-top:12px" id="upd">
       <h3 style="margin-top:0">Updates</h3>
       <div id="upd-info" class="muted">…</div>
@@ -327,7 +350,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLORS = ['red','green','amber','blue','white','orange','purple'];
 const SWATCH = {red:'#ff3b30',green:'#3dff8a',amber:'#ffb000',blue:'#4fc3ff',white:'#e6edf5',orange:'#ff9d2e',purple:'#b48cff'};
-const SOUNDS = ['none','chime','beep','bell','siren','klaxon','pips','arcade'];
+const SOUNDS = ['none','chime','beep','bell','siren','klaxon','pips','arcade','whoop'];
 const DAYN = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const ZONES = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['Australia/Sydney','Europe/London','America/New_York','America/Los_Angeles','Asia/Tokyo','UTC']).concat(['UTC','EPOCH']);
 $('#tz-list').innerHTML = ZONES.map(z => `<option value="${z}">`).join('');
@@ -357,7 +380,7 @@ async function load(force){
   S = await api('GET', 'state');
   offset = S.serverNow - Date.now();
   const structure = JSON.stringify([S.displays.map(d => ({...d, lastSeen:0, shuffle:{...d.shuffle, index:0, at:0}})), S.layouts, S.timers.map(t=>[t.id,t.name,t.mode,t.duration,t.color,t.sound]),
-    S.scenes, S.settings, S.alarms, S.lists, S.wall, S.streams, (S.demo || {}).active, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
+    S.scenes, S.settings, S.alarms, S.lists, S.wall, S.streams, (S.demo || {}).active, S.redAlert, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
   if (force || structure !== lastStructure){ lastStructure = structure; renderAll(); }
   else renderStatus();
 }
@@ -622,6 +645,7 @@ function adminSound(name){
     beep: () => { for (let i=0;i<3;i++) tone(880,t0+i*0.22,0.13,'square',0.12); },
     bell: () => [0,0.9].forEach(dt => { tone(880,t0+dt,1.6,'sine',0.3); tone(1760,t0+dt,0.9,'sine',0.12); tone(2640,t0+dt,0.5,'sine',0.06); }),
     siren: () => { for (let i=0;i<2;i++){ tone(600,t0+i,0.5,'triangle',0.25,1300); tone(1300,t0+i+0.5,0.5,'triangle',0.25,600); } },
+    whoop: () => { for (let i=0;i<2;i++){ tone(380,t0+i*1.1,0.75,'sawtooth',0.14,1150); tone(760,t0+i*1.1,0.75,'square',0.05,2300); } },
     klaxon: () => { for (let i=0;i<3;i++){ tone(220,t0+i*0.55,0.4,'sawtooth',0.14); tone(277,t0+i*0.55,0.4,'square',0.08); } },
     pips: () => { for (let i=0;i<5;i++) tone(1000,t0+i,0.1,'sine',0.3); tone(1000,t0+5,0.5,'sine',0.3); },
     arcade: () => [523,659,784,1047,1319,1568,2093].forEach((f,i)=>tone(f,t0+i*0.06,0.09,'square',0.1))
@@ -841,7 +865,7 @@ function renderPanels(){
       case 'analog': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'day',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}
         ${F.check(i,'showDigital','digital time under it',p.showDigital !== false)}${F.check(i,'showSeconds','second hand',p.showSeconds)}</div>`; break;
-      case 'timer': f = `<div class="row">${F.select(i,'timerId','Timer',p.timerId,S.timers.map(t=>[t.id,t.name]))}<span class="muted">Colour, length and sound are set on the timer.</span></div>`; break;
+      case 'timer': f = `<div class="row">${F.select(i,'timerId','Timer',p.timerId,S.timers.map(t=>[t.id,t.name]))}${F.select(i,'style','Look',p.style||'led',[['led','LED clock'],['hazard','Hazard countdown (hundredths, warning stripes)']])}<span class="muted">Colour, length and sound are set on the timer.</span></div>`; break;
       case 'countdown': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'target','Counting down to',p.target)}</div>
         <div class="row">${F.select(i,'format','Show as',p.format,[['auto','Days + hh:mm:ss'],['days','Days'],['weeks','Weeks + days'],['ymd','Years / months / days'],['hours','Total hours']])}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>
@@ -1050,7 +1074,7 @@ function renderWall(){
   $('#w-gap').value = String(gaps.reduce((a, b) => Math.abs(b - wallDraft.gap) < Math.abs(a - wallDraft.gap) ? b : a));
   drawWallGrid();
   const ss = S.screensaver;
-  $('#s-mode').value = ss.mode; $('#s-color').value = ss.color; $('#s-text').value = ss.text; $('#s-speed').value = ss.speed;
+  $('#s-mode').value = ss.mode; renderLiveCfg(); $('#s-color').value = ss.color; $('#s-text').value = ss.text; $('#s-speed').value = ss.speed;
   $('#s-album').innerHTML = Object.keys(PH.albums || { '': [] }).map(a => `<option value="${esc(a)}">${a ? esc(a) : 'Main folder'}</option>`).join('');
   $('#s-album').value = ss.album || ''; $('#s-pint').value = String(ss.photoInterval || 12);
   const allPhotos = Object.entries(PH.albums || {}).flatMap(([a, l]) => l.map(n => (a ? a + '/' : '') + n));
@@ -1093,7 +1117,7 @@ async function saveWall(){
   await act('PUT', 'wall', { cols, rows, orientation, gap, cells }, 'Wall saved');
 }
 function saverBody(){
-  return { mode: $('#s-mode').value, color: $('#s-color').value, text: $('#s-text').value, speed: +$('#s-speed').value,
+  return { ...liveBody(), mode: $('#s-mode').value, color: $('#s-color').value, text: $('#s-text').value, speed: +$('#s-speed').value,
     album: $('#s-album').value, photoInterval: +$('#s-pint').value, photo: $('#s-photo').value,
     auto: { enabled: $('#s-auto').checked, every: +$('#s-every').value, duration: +$('#s-dur').value } };
 }
@@ -1137,7 +1161,9 @@ function renderSettings(){
   $('#sch-enabled').checked = s.schedule.enabled; $('#sch-sleep').value = s.schedule.sleepAt; $('#sch-wake').value = s.schedule.wakeAt;
   $('#set-tz').value = s.timezone;
   $('#set-refresh').checked = !!s.dailyRefresh;
+  $('#set-tfnsw').value = s.tfnswKey || '';
 }
+const saveTfnsw = () => act('PUT', 'settings', { tfnswKey: $('#set-tfnsw').value }, $('#set-tfnsw').value ? 'Key saved' : 'Key removed');
 function saveSettings(){
   act('PUT', 'settings', { dailyRefresh: $('#set-refresh').checked, timezone: $('#set-tz').value, schedule: { enabled: $('#sch-enabled').checked, sleepAt: $('#sch-sleep').value, wakeAt: $('#sch-wake').value } }, 'Settings saved');
 }
@@ -1540,9 +1566,60 @@ function demoPoll(){
   demoPollT = setTimeout(async () => { try { await load(); } catch (e) {} if (S.demo && S.demo.active) demoPoll(); }, 1000);
 }
 
+// ---------------- Red alert ----------------
+function redAlertDialog(){
+  $('#dlg').innerHTML = `<h2>🚨 Red alert <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <p class="muted">Takes over every iPad with a pulsing alert that rolls down the wall, until you stand it down. Anything already ringing (timers, alarms) still shows on top.</p>
+    <div class="row"><label class="f">Level<select id="ra-level"><option value="red">Red alert</option><option value="yellow">Yellow alert</option></select></label>
+      <label class="f grow">Message (optional)<input id="ra-text" maxlength="60" placeholder="e.g. ALL HANDS — SERVER DOWN"></label></div>
+    <div class="row"><label class="f">Sound<select id="ra-sound"><option value="once">Sound a few times</option><option value="repeat">Keep sounding until stood down</option><option value="off">Silent</option></select></label></div>
+    <div class="row"><button class="danger" onclick="engageRedAlert()">Engage</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  $('#dlg').showModal();
+}
+async function engageRedAlert(){
+  await act('POST', 'redalert', { level: $('#ra-level').value, text: $('#ra-text').value, sound: $('#ra-sound').value }, 'Alert engaged on the wall');
+  $('#dlg').close();
+}
+const standDown = () => act('DELETE', 'redalert', null, 'Stood down');
+function renderRedAlert(){
+  const r = S.redAlert, b = $('#ra-btn'); if (!b) return;
+  b.textContent = r ? (r.level === 'yellow' ? '■ Stand down (yellow)' : '■ Stand down (red)') : '🚨 Red alert';
+  b.className = 'small ' + (r ? 'danger ra-on' : '');
+  b.onclick = r ? standDown : redAlertDialog;
+}
+
+// ---------------- Flight radar & train map settings (on the screensaver card) ----------------
+let FL = null, TR = null;
+function saverExtras(){
+  const m = $('#s-mode').value;
+  $('#s-flights').style.display = m === 'flights' ? '' : 'none';
+  $('#s-trains').style.display = m === 'trains' ? '' : 'none';
+  $('#tr-custom').style.display = $('#tr-view').value === 'custom' ? '' : 'none';
+  const L = S.live || {};
+  $('#sf-status').textContent = L.flightsAt ? (L.flightsError ? 'Last fetch failed: ' + L.flightsError : `Last update: ${L.flightsCount} aircraft from ${L.flightsSource}.`) : 'Data is fetched only while the radar is on screen.';
+  $('#tr-status').innerHTML = !S.settings.tfnswKey ? '<b style="color:#ffd27a">Add your free Transport for NSW API key in Settings first.</b>'
+    : L.trainsError ? 'Last fetch failed: ' + esc(L.trainsError)
+    : L.trainsAt ? `Last update: ${L.trainsCount} trains. Track map: ${L.trainsNet ? L.trainsNet + ' line shapes' : L.trainsNetError ? 'failed (' + esc(L.trainsNetError) + ')' : 'downloading (first time takes a minute)'}.`
+    : 'Data is fetched only while the map is on screen.';
+}
+function renderLiveCfg(){
+  const f = S.screensaver.flights || {}, t = S.screensaver.trains || {};
+  FL = { lat: f.lat != null ? f.lat : -33.9461, lon: f.lon != null ? f.lon : 151.1772 };
+  TR = { lat: t.lat != null ? t.lat : -33.8832, lon: t.lon != null ? t.lon : 151.2070 };
+  $('#sf-label').value = f.label || 'Sydney Airport'; $('#sf-range').value = String(f.rangeKm || 60); $('#sf-labels').checked = f.labels !== false;
+  $('#tr-view').value = t.view || 'inner'; $('#tr-label').value = t.label || 'Central'; $('#tr-range').value = String(t.rangeKm || 20); $('#tr-stations').checked = t.stations !== false;
+  saverExtras();
+}
+function pickFlightPlace(){ pickZone(r => { FL = { lat: +(+r.lat).toFixed(4), lon: +(+r.lon).toFixed(4) }; $('#sf-label').value = r.label; }, { places: true, initial: $('#sf-label').value }); }
+function pickTrainPlace(){ pickZone(r => { TR = { lat: +(+r.lat).toFixed(4), lon: +(+r.lon).toFixed(4) }; $('#tr-label').value = r.label; }, { places: true, initial: $('#tr-label').value }); }
+function liveBody(){
+  return { flights: { lat: FL.lat, lon: FL.lon, label: $('#sf-label').value, rangeKm: +$('#sf-range').value, labels: $('#sf-labels').checked },
+    trains: { view: $('#tr-view').value, lat: TR.lat, lon: TR.lon, label: $('#tr-label').value, rangeKm: +$('#tr-range').value, stations: $('#tr-stations').checked } };
+}
+
 // ---------------- Live bits ----------------
 function renderStatus(){
-  renderDemo();
+  renderDemo(); renderRedAlert(); if ($('#s-flights')) saverExtras();
   S.displays.forEach(d => {
     const card = document.querySelector(`[data-display="${CSS.escape(d.id)}"]`); if (!card) return;
     const online = !!S.online[d.id];

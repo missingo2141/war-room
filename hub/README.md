@@ -30,6 +30,14 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
+## Red alert
+Press **🚨 Red alert** at the top of the admin. Choose red or yellow, an optional message and the sound, then **Engage**. Every iPad pulses until you press **Stand down**.
+
+## Flight radar and Sydney Trains map
+Both are wall screensavers (Wall & screensaver → Animation).
+- **Flight radar:** set the centre with *Find place…* and pick a range. Data comes from the free adsb.lol network; the hub fetches it only while the radar is showing.
+- **Sydney Trains live map:** needs a free API key. Sign up at opendata.transport.nsw.gov.au, click your profile icon → **API Tokens** → create one, and paste it into Settings → Live data keys. The first time, the hub downloads the timetable bundle to draw the track map (about a minute), then refreshes it weekly.
+
 ## Demo reel
 Displays → **✨ Demo reel** plays a fast, roughly one-minute show on every iPad: clocks, a dashboard, your layouts, a timer running out, an alarm ringing, then every wall screensaver for a few seconds each. It plays once and returns the wall to normal (tick *keep looping* to repeat until **Stop demo**). Nothing you've saved is changed.
 
