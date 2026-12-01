@@ -550,10 +550,51 @@ function mjpegSource(url, onFrame, onErr, onEnd) {
   req.on('close', onEnd);
   return () => req.destroy();
 }
+// RTSP cameras can also play as smooth video: one ffmpeg process repackages the
+// camera's own H.264 into HLS (which iPads play natively, in hardware) without
+// re-encoding, and also writes small JPEGs for thumbnails - one connection to the
+// camera, because Bambu printers only allow one local stream at a time.
+const camRtspUrl = c => (c.type === 'bambu' && c.model === 'x1') ? `rtsps://bblp:${encodeURIComponent(c.accessCode || '')}@${c.host}:322/streaming/live/1`
+  : (c.type === 'unifi' && c.mode === 'rtsp') || c.type === 'rtsp' ? c.url : null;
+const camUsesVideo = c => !!camRtspUrl(c) && c.video !== false;
+const hlsDir = id => path.join(DATA_DIR, 'hls', String(id).replace(/[^\w-]/g, ''));
+function hlsSource(cam, onFrame, onErr, onEnd) {
+  const exe = findFfmpeg();
+  if (!exe) { onErr('ffmpeg is needed for this camera — run install-windows.ps1 -Ffmpeg on the server'); setTimeout(onEnd, 0); return () => {}; }
+  const dir = hlsDir(cam.id);
+  try { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* ignore */ }
+  const url = camRtspUrl(cam);
+  const video = cam.reencode
+    ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-vf', "scale='min(1920,iw)':-2"]
+    : ['-c:v', 'copy'];
+  const args = ['-hide_banner', '-loglevel', 'error'];
+  if (/^rtsps?:/i.test(url)) args.push('-rtsp_transport', 'tcp');
+  args.push('-i', url,
+    '-map', '0:v:0', '-an', ...video, '-f', 'hls', '-hls_time', '1', '-hls_list_size', '8',
+    '-hls_flags', 'delete_segments+omit_endlist+independent_segments', '-hls_segment_filename', path.join(dir, 'seg%05d.ts'), path.join(dir, 'index.m3u8'),
+    '-map', '0:v:0', '-an', '-vf', 'fps=2,scale=640:-2', '-q:v', '6', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1');
+  const p = spawn(exe, args, { windowsHide: true });
+  let err = '';
+  p.stderr.on('data', d => { err = (err + d).slice(-600); });
+  p.stdout.on('data', jpegSplitter(onFrame));
+  p.on('error', e => onErr(e.message));
+  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err)); onEnd(); });
+  return () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } setTimeout(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }, 500); };
+}
+
 function protectUrl(cam, p) { return 'https://' + String(cam.host).replace(/^https?:\/\//, '').replace(/\/+$/, '') + '/proxy/protect/integration/v1' + p; }
+function bambuHint(cam, m) {
+  return /refused/i.test(m) ? 'Nothing answering on port 322 — turn on LAN Mode Liveview on the printer'
+    : /401|unauthori[sz]ed|authentication/i.test(m) ? 'The printer rejected the access code — re-check it on the printer'
+    : /timed out|no route|unreachable/i.test(m) ? 'Printer not reachable at ' + cam.host + ' — check the IP address'
+    : /reset|end of file|invalid data|10054|i\/o error/i.test(m) ? 'The printer closed the stream — another app (OBS, Studio) may be using its one local stream, or its firmware is blocking it'
+    : m;
+}
 function camOpen(cam, rt) {
-  const onFrame = b => camFrame(rt, b), onErr = m => { rt.error = m; };
-  const fps = Math.max(1, Math.min(10, cam.fps || 4));
+  const onFrame = b => camFrame(rt, b);
+  const onErr = m => { rt.error = cam.type === 'bambu' ? bambuHint(cam, m) : m; };
+  const fps = Math.max(1, Math.min(15, cam.fps || 4));
+  if (camUsesVideo(cam)) return hlsSource(cam, onFrame, onErr, () => camEnded(cam, rt));
   switch (cam.type) {
     case 'bambu':
       if (cam.model === 'x1') {
@@ -611,7 +652,7 @@ const camPublic = c => Object.assign({}, c, { accessCode: undefined, apiKey: und
 function cleanCamera(b, old) {
   const type = ['bambu', 'unifi', 'rtsp', 'mjpeg', 'snapshot'].includes(b.type) ? b.type : 'rtsp';
   const keep = (k) => (b[k] !== undefined && b[k] !== '' ? str(b[k], 300) : (old && old[k]) || '');
-  const c = { name: str(b.name || 'Camera', 60), type, fps: Math.max(1, Math.min(10, parseInt(b.fps, 10) || 4)) };
+  const c = { name: str(b.name || 'Camera', 60), type, fps: Math.max(1, Math.min(15, parseInt(b.fps, 10) || 4)), video: b.video !== false && b.video !== 'false', reencode: !!b.reencode && b.reencode !== 'false' };
   if (type === 'bambu') Object.assign(c, { host: str(b.host, 100).trim(), model: b.model === 'x1' ? 'x1' : 'p1', accessCode: keep('accessCode') });
   else if (type === 'unifi') Object.assign(c, { host: str(b.host, 100).trim(), apiKey: keep('apiKey'), cameraId: str(b.cameraId, 80),
     mode: b.mode === 'rtsp' ? 'rtsp' : 'snapshot', url: b.mode === 'rtsp' ? keep('url') : '' });
@@ -647,7 +688,7 @@ function payloadFor(client) {
       if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
       if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
       if (p.type === 'alarm') alarm = alarmSummary(p.alarmId);
-      if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; }
+      if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; p.cameraVideo = !!(c && camUsesVideo(c)); }
       if (p.type === 'media' && p.source === 'folder') {
         const pre = p.folder ? p.folder + '/' : '';
         p.files = videoIndex.files.filter(f => f.ok && f.path.startsWith(pre)).slice(0, 2000).map(f => f.path);
@@ -896,7 +937,7 @@ function cleanPanel(p) {
         order: p.order === 'name' ? 'name' : 'random', fit: p.fit === 'contain' ? 'contain' : 'cover', caption: !!p.caption, color: color(p.color) };
     case 'camera':
       return { type: 'camera', cameraId: str(p.cameraId, 60), fit: p.fit === 'contain' ? 'contain' : 'cover', showLabel: p.showLabel !== false,
-        fps: Math.max(1, Math.min(10, parseInt(p.fps, 10) || 4)) };
+        fps: Math.max(1, Math.min(15, parseInt(p.fps, 10) || 4)) };
     case 'media': {
       const source = ['file', 'folder', 'youtube', 'twitch', 'url'].includes(p.source) ? p.source : 'file';
       const out = { type: 'media', source, file: str(p.file, 400), folder: str(p.folder, 400), url: '', channel: '', videoId: '', listId: '', youtube: '',
@@ -1440,6 +1481,26 @@ async function handler(req, res) {
       const t = setTimeout(() => { rt.waiters = rt.waiters.filter(f => f !== wake); reply(); }, rt.frame ? 5000 : 8000);
       const wake = () => { clearTimeout(t); reply(); };
       rt.waiters.push(wake);
+      return;
+    }
+    // Smooth video for RTSP cameras: /hls/<id>/index.m3u8 (starts the camera) and its segments
+    if ((cm = p.match(/^\/hls\/([\w-]+)\/(index\.m3u8|seg\d+\.ts)$/))) {
+      const rt = camWatch(cm[1]);
+      if (!rt) { res.writeHead(404); return res.end(); }
+      const file = path.join(hlsDir(cm[1]), cm[2]), isList = cm[2] === 'index.m3u8';
+      const send = () => fs.readFile(file, (err, buf) => {
+        if (err) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': isList ? 'application/vnd.apple.mpegurl' : 'video/mp2t', 'Cache-Control': isList ? 'no-cache' : 'max-age=60', 'Content-Length': buf.length });
+        res.end(buf);
+      });
+      if (!isList || fs.existsSync(file)) return send();
+      // The camera is just starting: wait (up to 15s) for the first segments
+      const started = Date.now();
+      const wait = setInterval(() => {
+        if (fs.existsSync(file)) { clearInterval(wait); return send(); }
+        if (Date.now() - started > 15000 || res.destroyed) { clearInterval(wait); if (!res.writableEnded) { res.writeHead(503, { 'Content-Type': 'text/plain' }); res.end(rt.error || 'Camera starting'); } }
+        else rt.lastView = Date.now();
+      }, 300);
       return;
     }
     if ((cm = p.match(/^\/cam\/([\w-]+)\/status$/))) {

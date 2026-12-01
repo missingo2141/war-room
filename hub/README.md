@@ -37,7 +37,7 @@ The hub server turns each camera into a stream of pictures for the iPads. A came
 | Camera | How it connects | Needs |
 |---|---|---|
 | **Bambu P1P / P1S / A1 / A1 mini** | The printer's own picture feed on port 6000 (about 1–2 pictures a second) | Printer IP + **Access Code** (printer screen → Settings → WLAN/Network) |
-| **Bambu X1 / X1C / X1E / H2D / H2S / P2S** | RTSPS on port 322 | IP + Access Code, **LAN Mode Liveview** switched on, and ffmpeg |
+| **Bambu X1 / X1C / X1E / X2D / H2D / H2S / H2C / P2S** | RTSPS on port 322, shown as **smooth video** (full frame rate, 2–4 s behind) | IP + Access Code, **LAN Mode Liveview** on, and ffmpeg. Some newer firmware only allows this with LAN Only + Developer Mode. The printer allows **one** local stream at a time, so OBS or Studio watching it can block the hub. |
 | **UniFi Protect, snapshots** | Protect Integration API (about 2 pictures a second) | Console address + an **API key** (Protect → Integrations) |
 | **UniFi Protect, live** | The camera's RTSP address (camera → Settings → Advanced → RTSP) | ffmpeg |
 | **Any RTSP camera** | `rtsp://…` | ffmpeg |
