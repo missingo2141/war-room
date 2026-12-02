@@ -28,6 +28,32 @@
 <div id="status"></div>
 <div id="mute">TAP FOR SOUND</div>
 <div id="testsnd">&#128266; TEST SOUND</div>
+<script>
+/* Tiny safety net, kept separate from display.js so it still works if that file can't run on this iPad:
+   shows the error on the CONNECTING screen and sends it to the hub's log and admin page. */
+(function () {
+  var sent = 0;
+  window.onerror = function (msg, src, line, col) {
+    try {
+      var b = document.getElementById('boot');
+      if (b && !/\bready\b/.test(document.body.className)) b.innerHTML = 'CONNECTING<div style="font:12px Helvetica,Arial,sans-serif;letter-spacing:0;margin-top:1.2em;color:#ff7b7b">Page error: ' +
+        String(msg).replace(/</g, '&lt;') + ' (line ' + line + ')</div>';
+      if (sent++ < 5) {
+        var x = new XMLHttpRequest();
+        x.open('POST', '/api/public/jserror', true);
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.send(JSON.stringify({ path: location.pathname, msg: String(msg).slice(0, 300), src: String(src || '').slice(-60), line: line, col: col }));
+      }
+    } catch (e) { /* never let the safety net itself break the page */ }
+  };
+  // still on CONNECTING after 20 s with no error: say so on screen
+  setTimeout(function () {
+    var b = document.getElementById('boot');
+    if (b && !/\bready\b/.test(document.body.className) && b.innerHTML.indexOf('error') < 0)
+      b.innerHTML = 'CONNECTING<div style="font:12px Helvetica,Arial,sans-serif;letter-spacing:0;margin-top:1.2em;color:#ffd27a">Still waiting for the hub at ' + location.host + ' — check this iPad is on the Wi-Fi and the hub is running.</div>';
+  }, 20000);
+})();
+</script>
 <script src="/display.js"></script>
 </body>
 </html>
