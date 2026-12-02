@@ -2,6 +2,12 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.11.2 — 2026-12-02
+- **No more stuck CONNECTING from the hub's side**: if the hub can't build one iPad's screen, that iPad now shows the error (instead of CONNECTING forever), the error goes in the log and on the iPad's admin card, and the other iPads are unaffected. An unexpected error no longer stops the hub; it's logged and the hub keeps running.
+- **Server log in the admin** (Settings → Server log): the hub's recent messages, including iPad errors, with Refresh and Copy — no need to get onto the server.
+- **Screensaver cycle is properly random**: every screensaver (now including Christmas tree, flight radar and the train map) in a freshly shuffled order each round, never the same one twice in a row, still in step across the wall. The demo reel's screensavers are shuffled each lap too.
+- Includes 1.11.1's iPad page-error reporting.
+
 ## 1.11.1 — 2026-12-02
 - **iPad diagnostics**: if an iPad's page hits an error, the CONNECTING screen now says what it is, the error is written to `data\hub.log` with the iPad's number and iOS version, and the iPad's card in the admin shows it in red. If an iPad is still on CONNECTING after 20 seconds with no error, it says it can't reach the hub (Wi-Fi or hub not running).
 
