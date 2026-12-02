@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.12.2 — 2026-12-03
+- **Alarms stay up for at least 15 minutes.** Pick *Stays on screen*: 15 minutes (default), 30 minutes, 1 hour, or until dismissed, and *Sound plays*: for 1, 5 (default) or 15 minutes, or the whole time; after that the alarm stays on screen silently. The alarm shows how many minutes ago it went off. Existing alarms shorter than 15 minutes were raised to 15.
+- HTTPS setup: the installer now writes the certificate in the AES256 format Node can read (on Server 2019 and newer), and the log says what to do if an old-format certificate is found.
+
 ## 1.12.1 — 2026-12-02
 - **iPads heal themselves**: if an iPad is stuck on CONNECTING for a minute, or hears nothing from the hub for 3 minutes, it reloads itself, but only once the hub answers, so Safari never lands on its own "can't open the page" screen (which doesn't retry). It waits 1, 2, 4, 8, then 10 minutes between attempts, and notes each one in the server log.
 - **Updates can't knock an iPad out**: before reloading for a new version (or for Reload / the daily refresh), each iPad downloads the new code and checks its own Safari can run it. If it can't, the iPad stays on the version that works and the reason shows in the server log and on its admin card.
