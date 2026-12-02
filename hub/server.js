@@ -532,6 +532,7 @@ function demoSavers() {
   if ((photoIndex.albums[state.screensaver.album || ''] || []).length) m.push('photowall', 'bigphoto');
   m.push('flights');
   if (state.settings.tfnswKey) m.push('trains');
+  for (let i = m.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [m[i], m[j]] = [m[j], m[i]]; } // a different order every lap
   return m;
 }
 function demoDisplays() {
@@ -1106,6 +1107,7 @@ function payloadFor(client) {
     saver.active = !!wall; saver.mode = demo.step.saver; saver.startedAt = demo.stepStart; saver.text = ss.text || 'WAR ROOM';
   } else if (!client.previewSaver && demo.active) saver.active = false;
   saver.photoInterval = ss.photoInterval || 12;
+  saver.trainsOk = !!state.settings.tfnswKey;
   saver.photo = client.previewSaver ? (client.previewPhoto || ss.photo || '') : (ss.photo || '');
   if (saver.active && ['cycle', 'photowall', 'bigphoto'].includes(saver.mode)) {
     const album = ss.album || '';
@@ -1138,7 +1140,22 @@ setInterval(scanVideos, 60000);
 function send(client, event, data) {
   try { client.res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* cleaned up on close */ }
 }
-function pushConfig(client) { send(client, 'config', payloadFor(client)); }
+const configErrors = {}; // displays whose screen the hub couldn't build (shown in the admin)
+function pushConfig(client) {
+  let payload;
+  try {
+    payload = payloadFor(client);
+    if (client.id) delete configErrors[client.id];
+  } catch (e) {
+    const where = String(e.stack || '').split('\n').slice(0, 3).join(' | ');
+    if (!configErrors[client.id] || configErrors[client.id].msg !== e.message) console.log(`[ipad ${client.id}] couldn't build its screen: ${where}`);
+    configErrors[client.id] = { msg: e.message, at: Date.now() };
+    // send a plain screen that says what went wrong, rather than leaving the iPad on CONNECTING
+    payload = { version: VERSION, serverNow: Date.now(), display: { id: client.id, name: client.id }, alerts: [], timers: {}, weather: {},
+      saver: { active: false }, layout: { id: 'error', name: 'Error', direction: 'column', panels: [{ type: 'message', text: ('SCREEN ERROR: ' + e.message).slice(0, 120), color: 'red', blink: false }] } };
+  }
+  send(client, 'config', payload);
+}
 let bcTimer = null;
 function broadcast() {
   // Coalesce bursts of changes into one push
@@ -1445,7 +1462,7 @@ async function api(req, res, parts) {
     if (demo.active) for (const d of state.displays) showing[d.id] = 'demo';
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
     const settings = { ...state.settings, tfnswKey: state.settings.tfnswKey ? '••••••••' + state.settings.tfnswKey.slice(-4) : '' };
-    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, configErrors, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
   }
 

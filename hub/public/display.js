@@ -1366,14 +1366,23 @@
     var T = real * (sv.speed || 1);
     var mode = sv.mode;
     if (mode === 'cycle' || !SAVERS[mode]) {
-      var cyc = MODES.concat(['fps', 'fireplace']).concat(sv.photos && sv.photos.length ? ['photowall', 'bigphoto'] : []);
-      mode = cyc[Math.floor(Math.max(0, real) / 40) % cyc.length];
+      // every screensaver, in a fresh shuffled order each round (the same on every iPad, so the wall stays in step)
+      var cyc = MODES.concat(['fps', 'fireplace', 'xmas', 'flights']).concat(sv.trainsOk ? ['trains'] : []).concat(sv.photos && sv.photos.length ? ['photowall', 'bigphoto'] : []);
+      var slot = Math.floor(Math.max(0, real) / 40), round = Math.floor(slot / cyc.length);
+      var order = saverOrder(cyc, sv.startedAt, round);
+      if (round > 0) { var before = saverOrder(cyc, sv.startedAt, round - 1); if (order[0] === before[before.length - 1]) { var sw = order[0]; order[0] = order[1]; order[1] = sw; } }
+      mode = order[slot % cyc.length];
     }
     // photos change slowly and the 3D view is heavy: draw those less often
     saverGap = mode === 'photowall' || mode === 'bigphoto' ? (cfg.saver.photo ? 500 : 80) : mode === 'fps' || mode === 'xmas' ? 50 : mode === 'fireplace' ? 40 : mode === 'flights' || mode === 'trains' ? 66 : 32;
     G.T = T; G.real = real; G.s = s; G.colr = colorOf(sv.color); G.text = sv.text || 'WAR ROOM';
     SAVERS[mode](c, G);
     c.restore();
+  }
+  function saverOrder(list, seed, round) {
+    var a = list.slice(), st = (hashInt((seed % 100000) + round * 7.31) + round * 7919) % 2147483647;
+    for (var i = a.length - 1; i > 0; i--) { st = (st * 16807) % 2147483647; var j = st % (i + 1), t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
   }
   function glow(c, color, blur) { c.shadowColor = color; c.shadowBlur = blur * sdpr; }
 
