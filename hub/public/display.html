@@ -46,6 +46,28 @@
       }
     } catch (e) { /* never let the safety net itself break the page */ }
   };
+  // Self-healing: if this page is stuck (never got its screen, or has heard nothing from the hub for
+  // 3 minutes), reload it - but ONLY once the hub answers, so Safari never ends up on its own
+  // "can't open the page" screen (which doesn't retry by itself). Waits 1, 2, 4, 8 then 10 minutes between goes.
+  var bootAt = new Date().getTime(), lastTry = 0, tries = 0;
+  try { tries = +(sessionStorage.getItem('wrHeal') || 0); } catch (e) { /* private mode */ }
+  setInterval(function () {
+    var t = new Date().getTime(), ready = /\bready\b/.test(document.body.className), last = window.__wrLastMsg || 0;
+    if (ready && last && t - last < 60000) { if (tries) { tries = 0; try { sessionStorage.setItem('wrHeal', '0'); } catch (e) { /* ignore */ } } return; }
+    var stuck = (!ready && t - bootAt > 60000) || (ready && last && t - last > 180000);
+    if (!stuck || t - lastTry < Math.min(600000, 60000 * Math.pow(2, Math.min(tries, 4)))) return;
+    lastTry = t;
+    var x = new XMLHttpRequest();
+    x.open('GET', '/ping?_=' + t, true); x.timeout = 6000;
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4 || x.status !== 200) return;
+      tries++; try { sessionStorage.setItem('wrHeal', String(tries)); } catch (e) { /* ignore */ }
+      try { var r = new XMLHttpRequest(); r.open('POST', '/api/public/jserror', true); r.setRequestHeader('Content-Type', 'application/json');
+        r.send(JSON.stringify({ path: location.pathname, info: 1, msg: 'self-heal: page was stuck (' + (ready ? 'no word from the hub for 3 min' : 'never got its screen') + '), reloading' })); } catch (e) { /* ignore */ }
+      setTimeout(function () { location.reload(true); }, 500);
+    };
+    x.send();
+  }, 15000);
   // still on CONNECTING after 20 s with no error: say so on screen
   setTimeout(function () {
     var b = document.getElementById('boot');

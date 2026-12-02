@@ -2200,10 +2200,37 @@
   }
   // Never reload unless the server is definitely there.
   var reloading = false;
+  // Before reloading, make sure (1) the hub answers and (2) the code we'd reload into actually
+  // compiles on THIS iPad's Safari. If it doesn't, stay on the working page and report it,
+  // rather than reloading into a page that can't run (which would need someone to touch the iPad).
+  var refusedAt = 0;
+  function parseProblem(src) { try { new Function(src); return ''; } catch (e) { return String((e && e.message) || e); } }
   function safeReload() {
-    if (reloading) return;
+    if (reloading || (refusedAt && Date.now() - refusedAt < 30 * 60000)) return;
     reloading = true;
-    xhr('GET', '/ping', function () { location.reload(true); }, function () { reloading = false; setTimeout(safeReload, 15000); });
+    var retry = function () { reloading = false; setTimeout(safeReload, 15000); };
+    xhr('GET', '/ping', function () {
+      xhr('GET', '/display.js', function (js) {
+        var bad = parseProblem(js);
+        if (bad) return refuse('display.js', bad);
+        xhr('GET', location.pathname, function (html) {
+          var m = html.match(/<script>([\s\S]*?)<\/script>/), bad2 = m ? parseProblem(m[1]) : '';
+          if (bad2) return refuse('display.html', bad2);
+          location.reload(true);
+        }, retry);
+      }, retry);
+    }, retry);
+  }
+  function refuse(file, msg) {
+    reloading = false; refusedAt = Date.now();
+    report('The new ' + file + " won't run on this iPad, so it is staying on the current version: " + msg);
+  }
+  function report(msg) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('POST', '/api/public/jserror', true); x.setRequestHeader('Content-Type', 'application/json');
+      x.send(JSON.stringify({ path: location.pathname, msg: String(msg).slice(0, 300), src: 'display.js', line: 0 }));
+    } catch (e) { /* ignore */ }
   }
   function updateClock(serverNow) {
     var off = serverNow - Date.now();
@@ -2211,7 +2238,7 @@
   }
 
   function handle(evName, raw) {
-    lastMsg = Date.now();
+    lastMsg = Date.now(); window.__wrLastMsg = lastMsg;
     removeClass(body, 'offline');
     backoff = 1000;
     var data;

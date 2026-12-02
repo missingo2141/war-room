@@ -1445,7 +1445,8 @@ async function publicApi(req, res, parts) {
     const body = await readBody(req).catch(() => ({})) || {};
     const m = String(body.path || '').match(/^\/d\/([^/?#]+)/), did = m ? decodeURIComponent(m[1]) : '?';
     const e = { msg: str(body.msg || '', 300), line: +body.line || 0, src: str(body.src || '', 60), at: Date.now(), ua: String(req.headers['user-agent'] || '').slice(0, 200) };
-    if (!jsErrors[did] || Date.now() - jsErrors[did].at > 5000 || jsErrors[did].msg !== e.msg) console.log(`[ipad ${did}] page error: ${e.msg} (${e.src} line ${e.line}) — ${e.ua}`);
+    if (!body.info && (!jsErrors[did] || Date.now() - jsErrors[did].at > 5000 || jsErrors[did].msg !== e.msg)) console.log(`[ipad ${did}] page error: ${e.msg} (${e.src} line ${e.line}) — ${e.ua}`);
+    if (body.info) { console.log(`[ipad ${did}] ${e.msg}`); return json(res, 200, { ok: true }); } // a note, not an error
     jsErrors[did] = e;
     return json(res, 200, { ok: true });
   }
