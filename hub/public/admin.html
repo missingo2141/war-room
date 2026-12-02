@@ -146,6 +146,7 @@
   </nav>
   <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
+  <button class="small" onclick="eventDialog()">⏱ Event countdown</button>
   <button class="small" onclick="sendAlert()">⚠ Send alert</button>
   <button class="small" id="ra-btn" onclick="redAlertDialog()">🚨 Red alert</button>
   <div class="clock" id="hdr-clock">--:--:--</div>
@@ -884,7 +885,7 @@ function renderPanels(){
       case 'countdown': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'target','Counting down to',p.target)}</div>
         <div class="row">${F.select(i,'format','Show as',p.format,[['auto','Days + hh:mm:ss'],['days','Days'],['weeks','Weeks + days'],['ymd','Years / months / days'],['hours','Total hours']])}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>
-        <div class="row">${F.sound(i,'sound','Sound at zero',p.sound)}${F.check(i,'flash','full-screen flash at zero',p.flash)}</div>${F.look(i,p)}`; break;
+        <div class="row">${F.sound(i,'sound','Sound at zero',p.sound)}${F.check(i,'flash','full-screen flash at zero',p.flash)}${F.check(i,'showLocal','also show it in our time',p.showLocal !== false)}</div>${F.look(i,p)}`; break;
       case 'age': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'birth','Born / since',p.birth)}</div>
         <div class="row">${F.select(i,'format','Show as',p.format,[['ymd','Years, months, days'],['years','Years (ticking decimals)'],['days','Total days'],['seconds','Total seconds']])}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>${F.look(i,p)}`; break;
@@ -1621,6 +1622,136 @@ let demoPollT = null;
 function demoPoll(){
   clearTimeout(demoPollT);
   demoPollT = setTimeout(async () => { try { await load(); } catch (e) {} if (S.demo && S.demo.active) demoPoll(); }, 1000);
+}
+
+// ---------------- Event countdown: type it the way you'd say it ----------------
+// e.g. "Fortnite event 12/5/26 @ 1:20pm ET", "Launch 5 Dec 9am PT", "Match tomorrow 20:00 CET"
+const TZ_WORDS = {
+  et: 'America/New_York', est: 'America/New_York', edt: 'America/New_York', eastern: 'America/New_York',
+  ct: 'America/Chicago', cst: 'America/Chicago', cdt: 'America/Chicago', central: 'America/Chicago',
+  mt: 'America/Denver', mst: 'America/Denver', mdt: 'America/Denver', mountain: 'America/Denver',
+  pt: 'America/Los_Angeles', pst: 'America/Los_Angeles', pdt: 'America/Los_Angeles', pacific: 'America/Los_Angeles',
+  akt: 'America/Anchorage', hst: 'Pacific/Honolulu', utc: 'UTC', gmt: 'UTC', z: 'UTC', bst: 'Europe/London', uk: 'Europe/London',
+  cet: 'Europe/Paris', cest: 'Europe/Paris', eet: 'Europe/Athens', ist: 'Asia/Kolkata', sgt: 'Asia/Singapore', hkt: 'Asia/Hong_Kong',
+  jst: 'Asia/Tokyo', kst: 'Asia/Seoul', aest: 'Australia/Sydney', aedt: 'Australia/Sydney', aet: 'Australia/Sydney',
+  acst: 'Australia/Adelaide', acdt: 'Australia/Adelaide', awst: 'Australia/Perth', nzst: 'Pacific/Auckland', nzdt: 'Pacific/Auckland', nzt: 'Pacific/Auckland',
+  brt: 'America/Sao_Paulo'
+};
+const US_ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu'];
+const MON = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+const WDAY = ['sun','mon','tue','wed','thu','fri','sat'];
+function tzOffsetMs(tz, ms){
+  const p = {}; for (const x of new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(ms))) p[x.type] = +x.value;
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+function wallToMs(y, mo, d, h, mi, tz){ // a wall-clock time in a timezone -> a moment
+  let ms = Date.UTC(y, mo, d, h, mi); ms -= tzOffsetMs(tz, ms); ms = Date.UTC(y, mo, d, h, mi) - tzOffsetMs(tz, ms); return ms;
+}
+function nowIn(tz){ const o = tzOffsetMs(tz, Date.now()); const d = new Date(Date.now() + o); return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), wd: d.getUTCDay() }; }
+function parseEvent(text, swap){
+  let t = ' ' + String(text || '') + ' ', tz = '', h = null, mi = 0, y = null, mo = null, d = null, ambiguous = false;
+  const cut = re => { const m = t.match(re); if (m) t = t.replace(m[0], ' '); return m; };
+  // timezone: IANA name, abbreviation, or Eastern/Pacific…
+  let m = cut(/\b([A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?)\b/);
+  if (m) tz = m[1];
+  else {
+    m = cut(/\b(eastern|central|mountain|pacific)(\s+(standard|daylight))?(\s+time)?\b/i) || cut(/\b(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|akt|hst|utc|gmt|bst|uk|cet|cest|eet|ist|sgt|hkt|jst|kst|aest|aedt|aet|acst|acdt|awst|nzst|nzdt|nzt|brt|z)\b/i);
+    if (m) tz = TZ_WORDS[m[1].toLowerCase()];
+  }
+  const local = S.settings.timezone;
+  if (!tz) tz = local;
+  // time: 1:20pm, 1pm, 13:20, noon, midnight
+  if ((m = cut(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/i))) { h = (+m[1] % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0); mi = +(m[2] || 0); }
+  else if ((m = cut(/\b([01]?\d|2[0-3])[:h.]([0-5]\d)\b(?![\/.-]\d)/))) { h = +m[1]; mi = +m[2]; }
+  else if ((m = cut(/\bnoon\b/i))) h = 12;
+  else if ((m = cut(/\bmidnight\b/i))) h = 0;
+  // date
+  const today = nowIn(local); // "tomorrow", "Friday": counted from your day
+  if ((m = cut(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/))) { y = +m[1]; mo = +m[2] - 1; d = +m[3]; }
+  else if ((m = cut(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\b/))) {
+    let a = +m[1], b = +m[2];
+    const usFirst = US_ZONES.includes(tz); // Americans write month first
+    let monthFirst = a > 12 ? false : b > 12 ? true : usFirst;
+    ambiguous = a <= 12 && b <= 12 && a !== b;
+    if (ambiguous && swap) monthFirst = !monthFirst;
+    if (monthFirst) { mo = a - 1; d = b; } else { d = a; mo = b - 1; }
+    if (m[3]) y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+  }
+  else if ((m = cut(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(' + MON.join('|') + ')[a-z]*\\.?(?:,?\\s+(\\d{4}))?\\b', 'i')))) { d = +m[1]; mo = MON.indexOf(m[2].toLowerCase().slice(0, 3)); if (m[3]) y = +m[3]; }
+  else if ((m = cut(new RegExp('\\b(' + MON.join('|') + ')[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b', 'i')))) { mo = MON.indexOf(m[1].toLowerCase().slice(0, 3)); d = +m[2]; if (m[3]) y = +m[3]; }
+  else if ((m = cut(/\btoday\b/i))) { y = today.y; mo = today.mo; d = today.d; }
+  else if ((m = cut(/\btomorrow\b/i))) { const x = new Date(Date.UTC(today.y, today.mo, today.d + 1)); y = x.getUTCFullYear(); mo = x.getUTCMonth(); d = x.getUTCDate(); }
+  else if ((m = cut(new RegExp('\\b(next\\s+)?(' + WDAY.join('|') + ')[a-z]*\\b', 'i')))) {
+    let add = (WDAY.indexOf(m[2].toLowerCase().slice(0, 3)) - today.wd + 7) % 7; if (add === 0 || m[1]) add += add === 0 ? 7 : 0;
+    const x = new Date(Date.UTC(today.y, today.mo, today.d + add)); y = x.getUTCFullYear(); mo = x.getUTCMonth(); d = x.getUTCDate();
+  }
+  if (mo == null || !(d >= 1 && d <= 31) || !(mo >= 0 && mo <= 11)) return { error: 'No date found — try something like 12/5/26, 5 Dec or tomorrow.' };
+  if (h == null) h = 0;
+  if (y == null) { y = today.y; if (wallToMs(y, mo, d, h, mi, tz) < Date.now()) y++; } // no year: the next one coming up
+  const label = t.replace(/[@,]|\b(at|on|@)\b/gi, ' ').replace(/\s+/g, ' ').trim() || 'Countdown';
+  const ms = wallToMs(y, mo, d, h, mi, tz);
+  return { label, tz, ms, ambiguous, target: `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}` };
+}
+function fmtIn(ms, tz){
+  const base = new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+  let zone = (new Intl.DateTimeFormat('en-AU', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find(x => x.type === 'timeZoneName') || {}).value || '';
+  if (/^GMT[+-]/.test(zone)) { const us = (new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find(x => x.type === 'timeZoneName') || {}).value; if (us && !/^GMT[+-]/.test(us)) zone = us; }
+  return base + ' ' + zone;
+}
+const zoneName = tz => tz === 'UTC' ? 'UTC' : tz.split('/').pop().replace(/_/g, ' ');
+function untilText(ms){
+  let s = Math.round((ms - Date.now()) / 1000); if (s <= 0) return 'that time has already passed';
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return 'in ' + [d ? d + (d === 1 ? ' day' : ' days') : '', h ? h + (h === 1 ? ' hour' : ' hours') : '', !d && m ? m + ' min' : ''].filter(Boolean).join(' ');
+}
+let EV = null;
+function eventDialog(){
+  EV = { text: '', swap: false, parsed: null, displays: [], format: 'auto', color: 'red', flash: true, sound: 'klaxon' };
+  drawEvent(); $('#dlg').showModal(); setTimeout(() => $('#ev-text').focus(), 50);
+}
+function drawEvent(){
+  const p = EV.parsed, local = S.settings.timezone;
+  $('#dlg').innerHTML = `<h2>⏱ Event countdown <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <p class="muted">Type it the way you'd say it, for example <code>Fortnite event 12/5/26 @ 1:20pm ET</code>, <code>Launch 5 Dec 9am PT</code> or <code>Match tomorrow 20:00 CET</code>. No timezone means your own.</p>
+    <div class="row"><input id="ev-text" class="grow" style="font-size:16px" value="${esc(EV.text)}" placeholder="What, when, which timezone" oninput="EV.text=this.value;EV.swap=false;evParse(true)"></div>
+    <div id="ev-preview" style="margin:10px 0"></div>
+    <div class="row">${['auto','days','hours'].map(f => '').join('')}
+      <label class="f">Show as<select id="ev-format" onchange="EV.format=this.value">${[['auto','Days + hh:mm:ss'],['days','Days'],['hours','Total hours'],['weeks','Weeks + days']].map(([v,n]) => `<option value="${v}" ${EV.format===v?'selected':''}>${n}</option>`).join('')}</select></label>
+      <label class="f">Colour<select id="ev-color" onchange="EV.color=this.value">${['red','green','amber','blue','orange','purple','white'].map(c => `<option ${EV.color===c?'selected':''}>${c}</option>`).join('')}</select></label>
+      <label class="f">At zero<select id="ev-alert" onchange="EV.flash=this.value!=='none';EV.sound=this.value==='flash'?'none':this.value">${[['klaxon','Flash + klaxon'],['chime','Flash + chime'],['flash','Flash, no sound'],['none','Nothing']].map(([v,n]) => `<option value="${v}" ${(EV.flash ? (EV.sound==='none'?'flash':EV.sound) : 'none')===v?'selected':''}>${n}</option>`).join('')}</select></label></div>
+    <div class="row" style="margin-top:4px"><span class="muted">Show it on:</span>${S.displays.map(d => `<label class="row muted"><input type="checkbox" class="ev-d" value="${esc(d.id)}" ${EV.displays.includes(d.id)?'checked':''}> ${esc(d.name || d.id)}</label>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="primary" onclick="eventGo('show')">▶ Show on those screens now</button>
+      <button onclick="eventGo('layout')">Save as a layout</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  evParse(false);
+}
+function evParse(keepFocus){
+  const p = EV.parsed = EV.text.trim() ? parseEvent(EV.text, EV.swap) : null, local = S.settings.timezone, box = $('#ev-preview');
+  if (!p) { box.innerHTML = ''; return; }
+  if (p.error) { box.innerHTML = `<div class="muted" style="color:#ffd27a">${esc(p.error)}</div>`; return; }
+  const sameZone = tzOffsetMs(p.tz, p.ms) === tzOffsetMs(local, p.ms);
+  box.innerHTML = `<div class="card" style="padding:10px 14px">
+    <div style="font-size:18px;font-weight:700">${esc(p.label)}</div>
+    <div>${esc(fmtIn(p.ms, p.tz))} <span class="muted">(${esc(zoneName(p.tz))} time)</span></div>
+    ${sameZone ? '' : `<div style="color:#3dff8a;font-weight:700">= ${esc(fmtIn(p.ms, local))} your time (${esc(zoneName(local))})</div>`}
+    <div class="muted">${esc(untilText(p.ms))}</div>
+    ${p.ambiguous ? `<div class="muted" style="margin-top:6px">Read the date as ${US_ZONES.includes(p.tz) !== EV.swap ? 'month / day (US style)' : 'day / month'}. <button class="small" onclick="EV.swap=!EV.swap;evParse()">Swap day and month</button></div>` : ''}
+  </div>`;
+}
+async function eventGo(how){
+  const p = EV.parsed;
+  if (!p || p.error) return toast('Type the event and its date first');
+  EV.displays = [...document.querySelectorAll('.ev-d:checked')].map(x => x.value);
+  const panel = { type: 'countdown', label: p.label, target: p.target, tz: p.tz, format: EV.format, color: EV.color, flash: EV.flash, sound: EV.flash ? EV.sound : 'none', showLocal: true, labelSize: 'large', labelColor: 'white' };
+  if (how === 'show') {
+    if (!EV.displays.length) return toast('Tick at least one screen');
+    await act('POST', 'cast', { displays: EV.displays, panel }, 'Countdown is on screen — press Stop on a display to go back');
+  } else {
+    const r = await api('POST', 'layouts', { name: p.label, direction: 'column', panels: [panel] });
+    for (const id of EV.displays) await api('POST', 'displays/' + id, { layoutId: r.id });
+    toast('Saved as the layout "' + p.label + '"' + (EV.displays.length ? ' and put on ' + EV.displays.length + ' screen' + (EV.displays.length > 1 ? 's' : '') : ''));
+    await load(true);
+  }
+  $('#dlg').close();
 }
 
 // ---------------- Server log ----------------
