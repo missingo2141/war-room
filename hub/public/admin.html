@@ -807,7 +807,9 @@ function addPanel(type){ syncDraft(); draft.panels.push(defaultPanel(type)); foc
 
 // Small field helpers for the panel editor
 const DATE_OPTS = [['none','No date'],['day','Day (MONDAY)'],['date','Date (30 NOV)'],['daydate','Day + date (MON 30 NOV)'],['full','Full (MONDAY 30 NOVEMBER 2026)'],['numeric','Numbers (30/11/2026)'],['iso','ISO (2026-11-30)']];
+const LABEL_COLOR_OPTS = [['dim','Soft grey (default)'],['white','White'],['match','Same as the clock'],['red','Red'],['green','Green'],['amber','Amber'],['blue','Blue'],['orange','Orange'],['purple','Purple'],['pink','Pink'],['cyan','Cyan'],['yellow','Yellow'],['lime','Lime']];
 const F = {
+  look: (i, p) => `<div class="row"><span class="muted" style="min-width:90px">Name look</span>${F.select(i,'labelSize','Size',p.labelSize||'normal',[['normal','Normal'],['large','Large'],['huge','Huge'],['giant','Giant']])}${F.select(i,'labelColor','Colour',p.labelColor||'dim',LABEL_COLOR_OPTS)}${F.select(i,'labelStyle','Style',p.labelStyle||'plain',[['plain','Plain text'],['glow','Glowing'],['tag','Coloured tag'],['bar','Coloured bar across the top']])}</div>`,
   text: (i, k, label, v, extra='') => `<label class="f grow">${label}<input data-k="${k}" data-i="${i}" value="${esc(v)}" ${extra}></label>`,
   num: (i, k, label, v, w=90) => `<label class="f">${label}<input type="number" step="any" data-k="${k}" data-i="${i}" value="${esc(v)}" style="width:${w}px"></label>`,
   tz: (i, v, label='Timezone', blank=false) => `<label class="f grow">${label}<span class="row" style="flex-wrap:nowrap"><input class="grow" data-k="tz" data-i="${i}" list="tz-list" value="${esc(v)}" ${blank?'placeholder="home timezone"':''}>
@@ -861,18 +863,18 @@ function renderPanels(){
       case 'clock': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || (p.showDay ? 'daydate' : 'none'),DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}</div>
         <div class="row">${F.check(i,'showSeconds','seconds',p.showSeconds)}${F.check(i,'hour12','12-hour',p.hour12)}
-        ${F.sound(i,'chime','Hourly chime',p.chime || 'none')}</div>`; break;
+        ${F.sound(i,'chime','Hourly chime',p.chime || 'none')}</div>${F.look(i,p)}`; break;
       case 'analog': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'day',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}
-        ${F.check(i,'showDigital','digital time under it',p.showDigital !== false)}${F.check(i,'showSeconds','second hand',p.showSeconds)}</div>`; break;
+        ${F.check(i,'showDigital','digital time under it',p.showDigital !== false)}${F.check(i,'showSeconds','second hand',p.showSeconds)}</div>${F.look(i,p)}`; break;
       case 'timer': f = `<div class="row">${F.select(i,'timerId','Timer',p.timerId,S.timers.map(t=>[t.id,t.name]))}${F.select(i,'style','Look',p.style||'led',[['led','LED clock'],['hazard','Hazard countdown (hundredths, warning stripes)']])}<span class="muted">Colour, length and sound are set on the timer.</span></div>`; break;
       case 'countdown': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'target','Counting down to',p.target)}</div>
         <div class="row">${F.select(i,'format','Show as',p.format,[['auto','Days + hh:mm:ss'],['days','Days'],['weeks','Weeks + days'],['ymd','Years / months / days'],['hours','Total hours']])}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>
-        <div class="row">${F.sound(i,'sound','Sound at zero',p.sound)}${F.check(i,'flash','full-screen flash at zero',p.flash)}</div>`; break;
+        <div class="row">${F.sound(i,'sound','Sound at zero',p.sound)}${F.check(i,'flash','full-screen flash at zero',p.flash)}</div>${F.look(i,p)}`; break;
       case 'age': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.dt(i,'birth','Born / since',p.birth)}</div>
         <div class="row">${F.select(i,'format','Show as',p.format,[['ymd','Years, months, days'],['years','Years (ticking decimals)'],['days','Total days'],['seconds','Total seconds']])}
-        ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>`; break;
+        ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>${F.look(i,p)}`; break;
       case 'alarm': f = `<div class="row">${F.select(i,'alarmId','Show next alarm from',p.alarmId,[['','any alarm']].concat(S.alarms.map(a=>[a.id,a.label+' '+a.time])))}${F.color(i,p.color)}${F.check(i,'showSeconds','seconds',p.showSeconds)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'daydate',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}</div>`; break;
       case 'tasks': f = `<div class="row">${F.select(i,'listId','List',p.listId,S.lists.map(l=>[l.id,l.name]))}${F.color(i,p.color)}${F.check(i,'showDone','show ticked items',p.showDone)}</div>`; break;
