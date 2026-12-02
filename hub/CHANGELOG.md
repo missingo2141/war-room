@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.13.0 — 2026-12-03
+- **Event countdown** (⏱ button at the top of the admin): type it the way you'd say it, e.g. `Fortnite event 12/5/26 @ 1:20pm ET`, `Launch 5 Dec 9am PT`, `Match tomorrow 20:00 CET`. It works out the name, date, time and timezone (ET/PT/CT/MT, EST/PDT…, Eastern/Pacific, UTC, CET, JST, AEST and more, or any city timezone), shows the event's time and **your time** with how long to go, then puts it on the screens you tick or saves it as a layout. US-timezone dates are read month-first; a *Swap day and month* button fixes it if needed.
+- Countdowns in another timezone show the event's own time (with its zone) and, underneath, **the same moment in your time** ("= SUN 06 DEC 2026 05:20 AEDT HERE"). Switch that line off with *also show it in our time*.
+
 ## 1.12.2 — 2026-12-03
 - **Alarms stay up for at least 15 minutes.** Pick *Stays on screen*: 15 minutes (default), 30 minutes, 1 hour, or until dismissed, and *Sound plays*: for 1, 5 (default) or 15 minutes, or the whole time; after that the alarm stays on screen silently. The alarm shows how many minutes ago it went off. Existing alarms shorter than 15 minutes were raised to 15.
 - HTTPS setup: the installer now writes the certificate in the AES256 format Node can read (on Server 2019 and newer), and the log says what to do if an old-format certificate is found.

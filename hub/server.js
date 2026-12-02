@@ -216,6 +216,19 @@ function zonedParts(tz, ms) {
 }
 const hhmm = p => String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0');
 // "2027-01-01T00:00" in a timezone -> epoch ms
+// "FRI 05 DEC 2026 13:20 EST" for a moment in a given timezone
+function whenIn(ms, tz) {
+  try {
+    const parts = {};
+    for (const x of new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZoneName: 'short' }).formatToParts(new Date(ms))) parts[x.type] = x.value;
+    let zone = parts.timeZoneName || '';
+    if (/^GMT[+-]/.test(zone)) { // en-AU spells out few zones: ask en-US (EST, PDT, …) and fall back to the offset
+      const us = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find(x => x.type === 'timeZoneName');
+      if (us && !/^GMT[+-]/.test(us.value)) zone = us.value;
+    }
+    return `${parts.weekday} ${parts.day} ${parts.month} ${parts.year} ${parts.hour === '24' ? '00' : parts.hour}:${parts.minute} ${zone}`.toUpperCase().replace(/\./g, '');
+  } catch (e) { return ''; }
+}
 function localToEpoch(str, tz) {
   const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
   if (!m) return null;
@@ -1086,7 +1099,12 @@ function payloadFor(client) {
       if (p.tz !== undefined || ['clock', 'analog'].includes(p.type)) zones[ptz] = tzOffsetMinutes(ptz);
       if (p.type === 'timer') { const t = byId(state.timers, p.timerId) || (demo.active && demo.timers && demo.timers[p.timerId]); if (t) timers[t.id] = t; }
       if (p.type === 'tasks') { const l = byId(state.lists, p.listId); if (l) lists[l.id] = l; }
-      if (p.type === 'countdown') p.targetMs = localToEpoch(p.target, ptz);
+      if (p.type === 'countdown') {
+        p.targetMs = localToEpoch(p.target, ptz);
+        // the event's own time (with its zone), and the same moment in this wall's home time
+        p.whenText = whenIn(p.targetMs, ptz);
+        if (p.showLocal !== false && ptz !== tz && tzOffsetMinutes(ptz) !== tzOffsetMinutes(tz)) p.localText = whenIn(p.targetMs, tz) + ' HERE';
+      }
       if (p.type === 'age') p.birthMs = localToEpoch(p.birth, ptz);
       if (p.type === 'alarm') alarm = demo.active && demo.step && demo.step.alarmText ? { text: demo.step.alarmText } : alarmSummary(p.alarmId);
       if (p.type === 'camera') { const c = byId(state.cameras, p.cameraId); p.cameraName = c ? c.name : ''; p.cameraVideo = !!(c && camUsesVideo(c)); }
@@ -1360,7 +1378,7 @@ function cleanPanel(p) {
     case 'countdown':
       return { type: 'countdown', label: str(p.label || 'Countdown', 50), target: dt(p.target) || '2030-01-01T00:00',
         tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['auto', 'days', 'weeks', 'ymd', 'hours'].includes(p.format) ? p.format : 'auto',
-        color: color(p.color), sound: sound(p.sound), flash: !!p.flash, ...labelLook(p) };
+        color: color(p.color), sound: sound(p.sound), flash: !!p.flash, showLocal: p.showLocal !== false, ...labelLook(p) };
     case 'age':
       return { type: 'age', label: str(p.label || 'Age', 50), birth: dt(p.birth) || '1990-01-01T00:00',
         tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['ymd', 'years', 'days', 'seconds'].includes(p.format) ? p.format : 'ymd', color: color(p.color), ...labelLook(p) };
@@ -1719,7 +1737,7 @@ async function api(req, res, parts) {
   }
   // ---- "Play on…": push a video / YouTube / Twitch / stream to some displays ----
   if (kind === 'cast' && method === 'POST') {
-    const panel = cleanPanel(Object.assign({}, body.panel, { type: body.panel && body.panel.type === 'camera' ? 'camera' : 'media' }));
+    const panel = cleanPanel(Object.assign({}, body.panel, { type: body.panel && ['camera', 'countdown'].includes(body.panel.type) ? body.panel.type : 'media' }));
     const ids = Array.isArray(body.displays) ? body.displays.map(String) : [];
     for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
     return done({ ok: true, sent: ids.length });

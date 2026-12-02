@@ -606,7 +606,7 @@
     var sec = Math.max(0, Math.ceil(ms / 1000));
     var days = Math.floor(sec / 86400), rest = sec % 86400;
     var tp = parseLocal(p.target);
-    var when = tp ? DAYS[new Date(Date.UTC(tp.y, tp.mo, tp.d)).getUTCDay()] + ' ' + pad2(tp.d) + ' ' + MONTHS[tp.mo] + ' ' + tp.y + (tp.h || tp.mi ? ' ' + pad2(tp.h) + ':' + pad2(tp.mi) : '') : '';
+    var when = p.whenText || (tp ? DAYS[new Date(Date.UTC(tp.y, tp.mo, tp.d)).getUTCDay()] + ' ' + pad2(tp.d) + ' ' + MONTHS[tp.mo] + ' ' + tp.y + (tp.h || tp.mi ? ' ' + pad2(tp.h) + ':' + pad2(tp.mi) : '') : '');
     var txt, sub = when;
     if (p.format === 'days') { txt = String(days); sub = (days === 1 ? 'DAY' : 'DAYS') + '  +  ' + hms(rest); }
     else if (p.format === 'weeks') { txt = Math.floor(days / 7) + 'w ' + (days % 7) + 'd'; sub = hms(rest) + '  \u00B7  ' + when; }
@@ -617,7 +617,7 @@
       txt = (dd.y ? dd.y + 'y ' : '') + (dd.y || dd.m ? dd.m + 'm ' : '') + dd.d + 'd';
       sub = hms(dd.rem) + '  \u00B7  ' + when;
     } else { txt = days > 0 ? days + 'd ' + hms(rest) : hms(rest); }
-    return showDigits(o, txt, p.label, reached ? 'REACHED  \u00B7  ' + when : sub);
+    return showDigits(o, txt, p.label, reached ? 'REACHED  \u00B7  ' + when : sub, p.localText ? '= ' + p.localText : '');
   });
 
   // --- Age / time since a date ---
