@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.12.1 — 2026-12-02
+- **iPads heal themselves**: if an iPad is stuck on CONNECTING for a minute, or hears nothing from the hub for 3 minutes, it reloads itself, but only once the hub answers, so Safari never lands on its own "can't open the page" screen (which doesn't retry). It waits 1, 2, 4, 8, then 10 minutes between attempts, and notes each one in the server log.
+- **Updates can't knock an iPad out**: before reloading for a new version (or for Reload / the daily refresh), each iPad downloads the new code and checks its own Safari can run it. If it can't, the iPad stays on the version that works and the reason shows in the server log and on its admin card.
+
 ## 1.12.0 — 2026-12-02
 - **Updates are one click, start to finish**: when a new version is on GitHub the ⬆ button at the top turns solid green ("Update available · v1.x"), and so does *Update now* in Settings. Pressing it downloads, restarts the hub and reloads the admin by itself, then shows "✓ Update complete: v… → v…". If the new files are in but the hub didn't restart, the admin restarts it for you; if you're ever left in that state the button says "⟳ Restart to finish update".
 - **The server log records iPads connecting and dropping off** (with their iOS version and address), so Settings → Server log shows which iPads are reaching the hub.
