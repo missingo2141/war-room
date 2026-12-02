@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.11.0 — 2026-12-02
+- **Mini weather on clocks**: turn on *Mini weather* for any digital clock and pick left or right. It shows the weather icon, the temperature (°C or °F) and today's high / low, with conditions optional. It works out the place from the clock's name automatically, or use *Find place…*; picking a city as the clock's timezone sets it too.
+- **Weather panels get the Name look options** (size, colour, plain / glowing / tag / bar), the same as clocks. "Same as the clock" uses the weather colour.
+
 ## 1.10.0 — 2026-12-02
 - **Name look** for clocks (digital and analog), countdowns and age panels: make the city name **Large / Huge / Giant**, give it its own colour (same as the clock, white, or red, green, amber, blue, orange, purple, pink, cyan, yellow, lime), and pick a style — plain, glowing, a **coloured tag** behind the name, or a **coloured bar** across the top of that panel. Find it under each panel in the layout editor. The digits and analog face resize to make room.
 

@@ -863,7 +863,10 @@ function renderPanels(){
       case 'clock': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || (p.showDay ? 'daydate' : 'none'),DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}</div>
         <div class="row">${F.check(i,'showSeconds','seconds',p.showSeconds)}${F.check(i,'hour12','12-hour',p.hour12)}
-        ${F.sound(i,'chime','Hourly chime',p.chime || 'none')}</div>${F.look(i,p)}`; break;
+        ${F.sound(i,'chime','Hourly chime',p.chime || 'none')}</div>${F.look(i,p)}
+        <div class="row"><span class="muted" style="min-width:90px">Mini weather</span>${F.select(i,'miniWx','Show',p.miniWx||'off',[['off','Off'],['left','On the left'],['right','On the right']])}
+          ${(p.miniWx||'off') !== 'off' ? `${F.text(i,'wxPlace','Weather for',p.wxPlace||'','placeholder="'+esc(p.label||'the clock name')+' (automatic)"')}<button class="small" onclick="findWxPlace(${i})">Find place…</button>
+          ${F.select(i,'wxUnits','Units',p.wxUnits||'C',[['C','°C'],['F','°F']])}${F.check(i,'wxHiLo','high / low',p.wxHiLo !== false)}${F.check(i,'wxCond','conditions',p.wxCond)}` : ''}</div>`; break;
       case 'analog': f = `<div class="row">${F.text(i,'label','Label',p.label)}${F.tz(i,p.tz)}${F.color(i,p.color)}</div>
         <div class="row">${F.select(i,'dateFormat','Date shown',p.dateFormat || 'day',DATE_OPTS)}${F.check(i,'dateLarge','large date',p.dateLarge)}
         ${F.check(i,'showDigital','digital time under it',p.showDigital !== false)}${F.check(i,'showSeconds','second hand',p.showSeconds)}</div>${F.look(i,p)}`; break;
@@ -881,7 +884,7 @@ function renderPanels(){
       case 'date': f = `<div class="row">${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}${F.check(i,'showCalendar','month calendar',p.showCalendar)}</div>`; break;
       case 'progress': f = `<div class="row">${['day','week','month','year'].map(b => `<label class="row muted"><input type="checkbox" data-bar="${b}" data-i="${i}" ${p.bars.includes(b)?'checked':''}> ${b}</label>`).join('')}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>`; break;
-      case 'weather': f = `<div class="row">${F.text(i,'label','Label',p.label)}<button class="small" onclick="findPlace(${i})">Find place…</button></div>
+      case 'weather': f = `<div class="row">${F.text(i,'label','Label',p.label)}<button class="small" onclick="findPlace(${i})">Find place…</button></div>${F.look(i,p)}
         <div class="row">${F.num(i,'lat','Latitude',p.lat)}${F.num(i,'lon','Longitude',p.lon)}
           ${F.select(i,'units','Units',p.units,[['C','°C'],['F','°F'],['CF','°C with °F under'],['FC','°F with °C under']])}
           ${F.select(i,'color','Colour',p.color,[['auto','Auto (matches the weather)']].concat(COLORS.map(c=>[c,c])))}</div>
@@ -906,7 +909,7 @@ function renderPanels(){
       <button class="small" onclick="movePanel(${i},1)" ${i===draft.panels.length-1?'disabled':''}>↓</button>
       <button class="small danger" onclick="syncDraft();draft.panels.splice(${i},1);focus=null;renderPanels()">✕</button></div>${f}</div>`;
   }).join('');
-  $('#l-panels').querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { syncDraft(); renderScreen(); }));
+  $('#l-panels').querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { syncDraft(); if (el.dataset.k === 'miniWx') renderPanels(); else renderScreen(); }));
   renderScreen();
 }
 function syncDraft(){
@@ -916,6 +919,7 @@ function syncDraft(){
     if (el.type === 'checkbox') p[k] = el.checked;
     else if (k === 'marks') p[k] = el.value.split(/[ ,]+/).filter(Boolean).map(Number);
     else if (el.type === 'number' || k === 'days' || k === 'fps') p[k] = +el.value;
+    else if (k === 'wxPlace') { if ((p.wxPlace || '') !== el.value) { p.wxLat = null; p.wxLon = null; } p[k] = el.value; } // typed a new place: look it up by name
     else p[k] = el.value;
   });
   draft.panels.forEach((p, i) => {
@@ -943,6 +947,11 @@ async function saveLayout(){
   if (draftId) { await act('PUT', 'layouts/' + draftId, draft, 'Saved — displays updated'); }
   else { const r = await api('POST', 'layouts', draft); toast('Layout created'); await load(true); editLayout(r.id); }
 }
+function findWxPlace(i){
+  syncDraft();
+  const p = draft.panels[i];
+  pickZone(r => { Object.assign(p, { wxPlace: r.label, wxLat: +(+r.lat).toFixed(3), wxLon: +(+r.lon).toFixed(3) }); renderPanels(); }, { places: true, initial: p.wxPlace || p.label || '' });
+}
 function findPlace(i){
   syncDraft();
   pickZone(r => { Object.assign(draft.panels[i], { label: r.label, lat: +(+r.lat).toFixed(3), lon: +(+r.lon).toFixed(3) }); renderPanels(); },
@@ -951,7 +960,9 @@ function findPlace(i){
 function findZone(i){
   syncDraft();
   const p = draft.panels[i];
-  pickZone(r => { p.tz = r.tz; if (['clock','analog'].includes(p.type)) p.label = r.label; renderPanels(); }, { initial: p.label || '' });
+  pickZone(r => { p.tz = r.tz; if (['clock','analog'].includes(p.type)) p.label = r.label;
+    if (p.type === 'clock' && r.lat != null) { p.wxPlace = r.label; p.wxLat = +(+r.lat).toFixed(3); p.wxLon = +(+r.lon).toFixed(3); }
+    renderPanels(); }, { initial: p.label || '' });
 }
 
 // ---------------- City / country timezone search ----------------
