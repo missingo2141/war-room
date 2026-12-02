@@ -18,6 +18,22 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+// Keep the last few hundred log lines in memory so the admin page can show them (Settings → Server log)
+const logTail = [];
+for (const lvl of ['log', 'error', 'warn']) {
+  const orig = console[lvl].bind(console);
+  console[lvl] = (...a) => {
+    try {
+      const line = new Date().toLocaleString('en-AU', { hour12: false }) + '  ' + a.map(x => typeof x === 'string' ? x : x instanceof Error ? (x.stack || x.message) : JSON.stringify(x)).join(' ');
+      logTail.push(line); if (logTail.length > 400) logTail.shift();
+    } catch (e) { /* never break logging */ }
+    orig(...a);
+  };
+}
+// One bad request or timer should not take the whole wall down: log it and keep running
+process.on('uncaughtException', e => { console.error('[hub] unexpected error (kept running):', e && e.stack || e); if (e && e.code === 'EADDRINUSE') process.exit(1); });
+process.on('unhandledRejection', e => { console.error('[hub] unhandled promise error (kept running):', e && e.stack || e); });
+
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '0.0.0.0';
 const ADMIN_PIN = process.env.ADMIN_PIN || '';
@@ -1482,6 +1498,8 @@ async function api(req, res, parts) {
   }
 
   // ---- Demo mode ----
+  if (kind === 'log' && method === 'GET') return json(res, 200, { lines: logTail });
+
   if (kind === 'demo' && method === 'POST') {
     if (id === 'start') startDemo(body || {}); else if (id === 'stop') stopDemo(); else return json(res, 404, { error: 'start or stop' });
     return json(res, 200, { ok: true, demo: demoPublic() });

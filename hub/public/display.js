@@ -1380,8 +1380,9 @@
     c.restore();
   }
   function saverOrder(list, seed, round) {
-    var a = list.slice(), st = (hashInt((seed % 100000) + round * 7.31) + round * 7919) % 2147483647;
-    for (var i = a.length - 1; i > 0; i--) { st = (st * 16807) % 2147483647; var j = st % (i + 1), t = a[i]; a[i] = a[j]; a[j] = t; }
+    var a = list.slice(), st = (hashInt((seed % 9999991) / 997 + round * 7.31) * 31 + hashInt(round * 53.7 + (seed % 7919)) + 1) % 2147483647;
+    for (var w = 0; w < 12; w++) st = (st * 16807) % 2147483647; // stir before use so nearby seeds diverge
+    for (var i = a.length - 1; i > 0; i--) { st = (st * 16807) % 2147483647; var j = Math.floor(st / 2147483647 * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; }
     return a;
   }
   function glow(c, color, blur) { c.shadowColor = color; c.shadowBlur = blur * sdpr; }

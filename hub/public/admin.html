@@ -324,6 +324,12 @@
         <button class="primary" onclick="saveTfnsw()">Save key</button></div>
       <p class="muted">Free: create an account at <a href="https://opendata.transport.nsw.gov.au" target="_blank" rel="noopener">opendata.transport.nsw.gov.au</a>, then click your profile icon → <b>API Tokens</b> → create a token, and paste it here. The flight radar needs no key.</p>
     </div>
+    <div class="card" style="max-width:960px;margin-top:12px">
+      <h3 style="margin-top:0">Server log <span class="spacer"></span><button class="small" onclick="loadLog()">Refresh</button>
+        <button class="small" onclick="navigator.clipboard && navigator.clipboard.writeText($('#log-box').textContent).then(()=>toast('Copied'))">Copy</button></h3>
+      <p class="muted">The hub's recent messages, newest at the bottom — errors from iPads and the server show up here. Copy and send it over if something's wrong.</p>
+      <pre id="log-box" style="max-height:320px;overflow:auto;background:#05070a;border:1px solid #232a35;border-radius:8px;padding:10px;font-size:11.5px;white-space:pre-wrap;margin:0">Press Refresh to load.</pre>
+    </div>
     <div class="card" style="max-width:760px;margin-top:12px" id="upd">
       <h3 style="margin-top:0">Updates</h3>
       <div id="upd-info" class="muted">…</div>
@@ -1579,6 +1585,13 @@ function demoPoll(){
   demoPollT = setTimeout(async () => { try { await load(); } catch (e) {} if (S.demo && S.demo.active) demoPoll(); }, 1000);
 }
 
+// ---------------- Server log ----------------
+async function loadLog(){
+  try { const r = await api('GET', 'log'); const box = $('#log-box');
+    box.textContent = (r.lines || []).join('\n') || '(nothing logged yet)'; box.scrollTop = box.scrollHeight;
+  } catch (e) { $('#log-box').textContent = 'Could not load the log: ' + e.message; }
+}
+
 // ---------------- Red alert ----------------
 function redAlertDialog(){
   $('#dlg').innerHTML = `<h2>🚨 Red alert <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
@@ -1646,6 +1659,7 @@ function renderStatus(){
     const st = S.soundStatus[d.id], dv = st && st.v;
     card.querySelector('[data-sound]').innerHTML = soundBadge(d) + (S.online[d.id] && dv ? (dv === S.appVersion
       ? `<span class="ver">v${esc(dv)}</span>` : `<span class="ver" style="color:#ffd27a;border-color:rgba(255,176,0,0.4)" title="This iPad is still on an older page; it reloads itself, or press Reload">v${esc(dv)} · old page</span>`) : '') +
+      (S.configErrors && S.configErrors[d.id] ? `<div style="color:#ff7b7b;font-size:12px;margin-top:4px">⚠ Hub couldn't build this screen: ${esc(S.configErrors[d.id].msg)}</div>` : '') +
       (S.jsErrors && S.jsErrors[d.id] && Date.now() - S.jsErrors[d.id].at < 3600000 ? `<div style="color:#ff7b7b;font-size:12px;margin-top:4px">⚠ Page error ${ago(S.jsErrors[d.id].at)}: ${esc(S.jsErrors[d.id].msg)} (line ${S.jsErrors[d.id].line})</div>` : '');
   });
   S.timers.forEach(t => {
