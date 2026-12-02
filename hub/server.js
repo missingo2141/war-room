@@ -20,6 +20,7 @@ const crypto = require('crypto');
 
 // Keep the last few hundred log lines in memory so the admin page can show them (Settings → Server log)
 const logTail = [];
+const STARTED_AT = Date.now();
 for (const lvl of ['log', 'error', 'warn']) {
   const orig = console[lvl].bind(console);
   console[lvl] = (...a) => {
@@ -1568,7 +1569,9 @@ async function api(req, res, parts) {
     }
     if (method === 'GET' && !id) {
       const branch = conf.branch || 'main';
-      const out = { supported, repo: conf.repo || '', branch, current, autoUpdate: !!conf.autoUpdate, version: VERSION, appVersion: APP_VERSION };
+      let onDisk = APP_VERSION; try { onDisk = readJson('package.json').version || APP_VERSION; } catch (e) { /* ignore */ }
+      const out = { supported, repo: conf.repo || '', branch, current, autoUpdate: !!conf.autoUpdate, version: VERSION, appVersion: APP_VERSION,
+        onDisk, needsRestart: onDisk !== APP_VERSION, startedAt: STARTED_AT };
       if (conf.repo && new URL(req.url, 'http://x').searchParams.get('check')) {
         try {
           const [c, pk, br] = await Promise.all([
@@ -1958,7 +1961,7 @@ async function handler(req, res) {
 
   try {
     if (p === '/') { res.writeHead(302, { Location: '/admin' }); return res.end(); }
-    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, serverNow: Date.now() });
+    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, startedAt: STARTED_AT, serverNow: Date.now() });
     if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
     if (/^\/d\/[A-Za-z0-9_-]{1,40}\/?$/.test(p) || p === '/preview') return serveFile(res, 'display.html');
     if (p === '/digital.ttf') return serveFile(res, 'digital.ttf', true);
@@ -2060,9 +2063,16 @@ async function handler(req, res) {
         saveState();
       }
       clients.add(client);
+      if (!preview) {
+        const ua = String(req.headers['user-agent'] || ''), v = ua.match(/OS (\d+)[_.](\d+)(?:[_.](\d+))?/);
+        const others = [...clients].filter(c => c !== client && !c.preview && c.id === id).length;
+        console.log(`[ipad ${id}] connected` + (others ? ' (again)' : '') + ` from ${String(req.socket.remoteAddress || '').replace('::ffff:', '')}` +
+          (v ? ` · iOS ${v[1]}.${v[2]}${v[3] ? '.' + v[3] : ''}` : ''));
+      }
       pushConfig(client);
       req.on('close', () => {
         clients.delete(client);
+        if (!preview && ![...clients].some(c => !c.preview && c.id === id)) console.log(`[ipad ${id}] disconnected`);
         if (!preview) { const d = byId(state.displays, id); if (d) { d.lastSeen = Date.now(); saveState(); } }
       });
       return;

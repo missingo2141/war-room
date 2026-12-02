@@ -124,7 +124,10 @@
   .lv:hover{ border-color:rgba(255,255,255,0.35); }
   input[type=range]{ padding:0; accent-color: var(--green); }
   .ver{ font:600 11px -apple-system, Arial, sans-serif; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 8px; }
-  #hdr-upd.avail{ background:rgba(61,255,138,0.14); border-color:rgba(61,255,138,0.55); color:#b6ffd4; }
+  #hdr-upd.avail{ background:#1fbf63; border-color:#3dff8a; color:#03140a; font-weight:700; box-shadow:0 0 12px rgba(61,255,138,0.45); }
+  #upd-go.avail{ background:#1fbf63; border-color:#3dff8a; color:#03140a; font-weight:700; }
+  .updbanner{ position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:200; background:#0f3d24; border:1px solid #3dff8a; color:#d6ffe6;
+    padding:12px 18px; border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,0.5); font-size:14px; display:flex; gap:14px; align-items:center; }
   #hdr-upd.avail::after{ content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-left:6px; box-shadow:0 0 6px var(--green); }
   pre.log{ background:#05070a; border:1px solid var(--line); border-radius:6px; padding:8px; max-height:220px; overflow:auto; font-size:11px; white-space:pre-wrap; }
   .camthumb{ position:relative; aspect-ratio:16/9; background:#000; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; }
@@ -1203,25 +1206,59 @@ async function checkUpdate(silent){
     (UPD.error ? '' : newer ? '<b style="color:#3dff8a">· update available</b>' : '· you are up to date');
   $('#upd-info').innerHTML = html;
   $('#upd-go').disabled = !(UPD.supported && UPD.latest && !UPD.error);
+  $('#upd-go').classList.toggle('avail', !!newer);
+  $('#upd-go').textContent = newer ? '⬆ Update to ' + (v(UPD.latest.appVersion) || 'latest') : 'Update now';
+  if (UPD.needsRestart) html += `<br><b style="color:#ffd27a">v${esc(UPD.onDisk)} is downloaded but not running yet.</b> <button class="small go" onclick="restartServer(true)">Restart to finish</button>`, $('#upd-info').innerHTML = html;
   const br = [...new Set([UPD.branch].concat(UPD.branches || []))].filter(Boolean);
   $('#upd-branch').innerHTML = br.map(b => `<option ${b === UPD.branch ? 'selected' : ''}>${esc(b)}</option>`).join('');
   $('#upd-branch').disabled = !UPD.repo;
-  $('#hdr-upd').classList.toggle('avail', !!newer);
+  $('#hdr-upd').classList.toggle('avail', !!newer || !!UPD.needsRestart);
+  $('#hdr-upd').textContent = newer ? '⬆ Update available' + (UPD.latest.appVersion ? ' · v' + UPD.latest.appVersion : '') : UPD.needsRestart ? '⟳ Restart to finish update' : '⬆ Update';
   $('#hdr-upd').title = newer ? 'Update available: ' + (v(UPD.latest.appVersion) || UPD.latest.sha.slice(0,7)) : 'Check for updates';
 }
 function showUpdates(){ $('#upd').scrollIntoView({ behavior: 'smooth', block: 'center' }); checkUpdate(); }
 async function setBranch(b){ await api('PUT', 'update', { branch: b }); toast('Updates now come from ' + b); checkUpdate(); }
 async function showLog(){ const r = await api('GET', 'update/log'); const el = $('#upd-log'); el.style.display = ''; el.textContent = r.log || '(no updates have run yet)'; }
 async function runUpdate(){
-  if (!confirm('Download the latest version from GitHub and restart the server? The iPads reload by themselves.')) return;
-  const before = S.version;
-  await api('POST', 'update/run'); toast('Updating… this takes about 20 seconds');
-  for (let i = 0; i < 60; i++) {
+  if (!confirm('Download the latest version from GitHub and restart the hub? It takes about half a minute; the iPads reload by themselves.')) return;
+  const from = S.appVersion, ping = () => fetch('/ping', { cache: 'no-store' }).then(r => r.json());
+  const started = (await ping().catch(() => ({}))).startedAt;
+  await api('POST', 'update/run');
+  showBanner('⬆ Updating… downloading from GitHub', false);
+  let restartedByUs = false;
+  for (let i = 0; i < 75; i++) {
     await new Promise(r => setTimeout(r, 2000));
-    try { const p = await fetch('/ping').then(r => r.json()); if (p.version !== before) { toast('Updated — reloading'); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
+    const p = await ping().catch(() => null);
+    if (p && p.startedAt !== started) { // the hub came back up: done
+      try { sessionStorage.setItem('wr-updated', JSON.stringify({ from, to: p.appVersion, at: Date.now() })); } catch (e) {}
+      showBanner('✓ Updated to v' + p.appVersion + ' — reloading…', false);
+      setTimeout(() => location.reload(), 900);
+      return;
+    }
+    // files are in place but the hub didn't restart itself: restart it
+    if (p && !restartedByUs && i >= 8 && i % 4 === 0) {
+      const u = await api('GET', 'update').catch(() => null);
+      if (u && u.needsRestart) { restartedByUs = true; showBanner('⬆ New files are in — restarting the hub…', false); await api('POST', 'restart').catch(() => {}); }
+    }
   }
-  toast('No new version came up — see the update log'); showLog();
+  showBanner('The update hasn\'t finished — see the update log below.', true); showLog();
 }
+function showBanner(text, closeable, ms){
+  let b = document.getElementById('updbanner');
+  if (!b) { b = document.createElement('div'); b.id = 'updbanner'; b.className = 'updbanner'; document.body.appendChild(b); }
+  b.innerHTML = '<span></span>' + (closeable ? '<button class="small" onclick="this.parentNode.remove()">OK</button>' : '');
+  b.firstChild.textContent = text;
+  if (ms) setTimeout(() => { if (b.parentNode) b.remove(); }, ms);
+}
+// after an update reload: say it worked
+try {
+  const u = JSON.parse(sessionStorage.getItem('wr-updated') || 'null');
+  if (u && Date.now() - u.at < 120000) {
+    sessionStorage.removeItem('wr-updated');
+    addEventListener('load', () => showBanner(u.from !== u.to ? `✓ Update complete: v${u.from} → v${u.to}. The hub restarted and the iPads are reloading themselves.`
+      : `✓ Hub restarted (v${u.to}). The iPads reconnect by themselves.`, true, 12000));
+  }
+} catch (e) {}
 
 // ---------------- Live wall (previews of every screen) ----------------
 // Each preview is the real display page in "mirror" mode, scaled down. It polls
@@ -1466,14 +1503,14 @@ async function saveCamera(){
 }
 
 // ---------------- Restart the server ----------------
-async function restartServer(){
-  if (!confirm(S.supervised ? 'Restart the server now? It is back in a few seconds; the iPads reconnect on their own.'
+async function restartServer(skipAsk){
+  if (!skipAsk && !confirm(S.supervised ? 'Restart the server now? It is back in a few seconds; the iPads reconnect on their own.'
       : 'This server was started by hand, so after it stops it will NOT start again by itself. Restart anyway?')) return;
   await api('POST', 'restart').catch(() => {});
   toast('Restarting…');
   await new Promise(r => setTimeout(r, 1500));
   for (let i = 0; i < 40; i++) {
-    try { const p = await fetch('/ping', { cache: 'no-store' }).then(r => r.json()); if (p.ok) { toast('Server is back — v' + p.appVersion); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
+    try { const p = await fetch('/ping', { cache: 'no-store' }).then(r => r.json()); if (p.ok) { try { sessionStorage.setItem('wr-updated', JSON.stringify({ from: S.appVersion, to: p.appVersion, at: Date.now() })); } catch (e) {} toast('Server is back — v' + p.appVersion); setTimeout(() => location.reload(), 800); return; } } catch (e) {}
     await new Promise(r => setTimeout(r, 1000));
   }
   toast('The server has not come back yet — check it on the Windows machine');
