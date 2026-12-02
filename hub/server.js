@@ -256,6 +256,19 @@ function ensureDisplay(id) {
   if (!d.shuffle) d.shuffle = { enabled: false, layouts: [], interval: 60, random: false, index: 0, at: 0 };
   return d;
 }
+// Layout rotation settings for one screen (the admin calls it "Rotate"; stored as d.shuffle)
+function applyRotation(d, b, now) {
+  const s = d.shuffle || (d.shuffle = { enabled: false, layouts: [], interval: 60, random: false, index: 0, at: 0 });
+  if (b.enabled !== undefined) s.enabled = !!b.enabled;
+  if (Array.isArray(b.layouts)) s.layouts = b.layouts.map(String).slice(0, 50);
+  if (b.interval !== undefined) s.interval = Math.max(5, Math.min(86400, parseInt(b.interval, 10) || 60));
+  if (b.times && typeof b.times === 'object') {
+    s.times = {};
+    for (const [k, v] of Object.entries(b.times)) if (s.layouts.includes(k)) s.times[k] = Math.max(5, Math.min(86400, parseInt(v, 10) || s.interval));
+  }
+  if (b.random !== undefined) s.random = !!b.random;
+  if (b.restart || (b.enabled && !s.at)) { s.index = 0; s.at = now; } // start from the first layout, now
+}
 function effectiveLayoutId(d) {
   const sh = d.shuffle;
   if (sh && sh.enabled) {
@@ -1259,7 +1272,8 @@ setInterval(() => {
     if (!sh || !sh.enabled) continue;
     const ids = sh.layouts.filter(id => byId(state.layouts, id));
     if (ids.length < 2) continue;
-    if (now - (sh.at || 0) >= Math.max(5, sh.interval) * 1000) {
+    const cur = ids[sh.index % ids.length], dur = (sh.times && sh.times[cur]) || sh.interval;
+    if (now - (sh.at || 0) >= Math.max(5, dur) * 1000) {
       if (sh.random) { let n; do { n = Math.floor(Math.random() * ids.length); } while (n === sh.index % ids.length); sh.index = n; }
       else sh.index = (sh.index + 1) % ids.length;
       sh.at = now;
@@ -1524,6 +1538,13 @@ async function api(req, res, parts) {
     return json(res, 200, { ok: true, redAlert });
   }
 
+  // ---- Start the same layout rotation on several screens at once (so they change in step) ----
+  if (kind === 'rotation' && method === 'POST') {
+    const ids = Array.isArray(body.displays) ? body.displays.map(String) : [];
+    for (const d of state.displays) if (ids.includes(d.id)) { delete d.cast; applyRotation(d, Object.assign({}, body.shuffle, { restart: true }), now); }
+    return done({ ok: true });
+  }
+
   // ---- Demo mode ----
   if (kind === 'log' && method === 'GET') return json(res, 200, { lines: logTail });
 
@@ -1702,14 +1723,7 @@ async function api(req, res, parts) {
       if (body.scheduleExempt !== undefined) disp.scheduleExempt = !!body.scheduleExempt;
       if (body.muted !== undefined) disp.muted = !!body.muted;
       if (body.volume !== undefined) disp.volume = Math.max(0, Math.min(100, parseInt(body.volume, 10) || 0));
-      if (body.shuffle) {
-        const s = disp.shuffle;
-        if (body.shuffle.enabled !== undefined) s.enabled = !!body.shuffle.enabled;
-        if (Array.isArray(body.shuffle.layouts)) s.layouts = body.shuffle.layouts.map(String);
-        if (body.shuffle.interval !== undefined) s.interval = Math.max(5, Math.min(86400, parseInt(body.shuffle.interval, 10) || 60));
-        if (body.shuffle.random !== undefined) s.random = !!body.shuffle.random;
-        s.index = 0; s.at = now;
-      }
+      if (body.shuffle) applyRotation(disp, body.shuffle, now);
       return done();
     }
     if (method === 'DELETE' && d && !action) {
