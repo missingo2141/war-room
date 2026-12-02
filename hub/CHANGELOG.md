@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.12.0 — 2026-12-02
+- **Updates are one click, start to finish**: when a new version is on GitHub the ⬆ button at the top turns solid green ("Update available · v1.x"), and so does *Update now* in Settings. Pressing it downloads, restarts the hub and reloads the admin by itself, then shows "✓ Update complete: v… → v…". If the new files are in but the hub didn't restart, the admin restarts it for you; if you're ever left in that state the button says "⟳ Restart to finish update".
+- **The server log records iPads connecting and dropping off** (with their iOS version and address), so Settings → Server log shows which iPads are reaching the hub.
+
 ## 1.11.2 — 2026-12-02
 - **No more stuck CONNECTING from the hub's side**: if the hub can't build one iPad's screen, that iPad now shows the error (instead of CONNECTING forever), the error goes in the log and on the iPad's admin card, and the other iPads are unaffected. An unexpected error no longer stops the hub; it's logged and the hub keeps running.
 - **Server log in the admin** (Settings → Server log): the hub's recent messages, including iPad errors, with Refresh and Copy — no need to get onto the server.
