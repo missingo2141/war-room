@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.14.0 — 2026-12-03
+- **Rotate layouts** (🔁 Rotate… on any screen's card, replacing Shuffle): pick the layouts a screen cycles through, put them in order, and give **each one its own time** in seconds, minutes or hours (e.g. clocks for 2 minutes, weather for 30 seconds). Random order is still an option. **Also run this on** other screens to start them together so they change in step. Each rotating screen's card shows what's on and what's next, with a countdown to the change; *Next ›* skips ahead. Existing shuffles keep working.
+
 ## 1.13.0 — 2026-12-03
 - **Event countdown** (⏱ button at the top of the admin): type it the way you'd say it, e.g. `Fortnite event 12/5/26 @ 1:20pm ET`, `Launch 5 Dec 9am PT`, `Match tomorrow 20:00 CET`. It works out the name, date, time and timezone (ET/PT/CT/MT, EST/PDT…, Eastern/Pacific, UTC, CET, JST, AEST and more, or any city timezone), shows the event's time and **your time** with how long to go, then puts it on the screens you tick or saves it as a layout. US-timezone dates are read month-first; a *Swap day and month* button fixes it if needed.
 - Countdowns in another timezone show the event's own time (with its zone) and, underneath, **the same moment in your time** ("= SUN 06 DEC 2026 05:20 AEDT HERE"). Switch that line off with *also show it in our time*.

@@ -426,7 +426,7 @@ function renderDisplays(){
           ? `<span class="pill" style="background:rgba(61,255,138,0.1);color:#b6ffd4;border-color:rgba(61,255,138,0.4)">▶ Now playing: ${esc(castLabel(d.cast))}</span><span class="grow"></span>
              <button class="small primary" onclick="act('DELETE','displays/${esc(d.id)}/cast',null,'Stopped')">■ Stop</button>`
           : sh.enabled
-          ? `<span class="pill">Shuffling ${sh.layouts.length} layouts · ${sh.interval}s</span><span class="muted grow" data-showing></span>`
+          ? `<span class="pill grow" data-rot>${rotStatus(d)}</span>`
           : `<select class="grow" onchange="act('POST','displays/${esc(d.id)}',{layoutId:this.value},'Sent to display ${esc(d.id)}')">${opts(d.layoutId)}</select>`}
       </div>
       <div class="row">
@@ -441,7 +441,7 @@ function renderDisplays(){
         <button class="small ${d.sleep?'go':''}" onclick="act('POST','displays/${esc(d.id)}',{sleep:${!d.sleep}})">${d.sleep?'Wake':'Sleep'}</button>
         <button class="small" onclick="playOn(['${esc(d.id)}'])">▶ Play…</button>
         <button class="small" onclick="customise('${esc(d.id)}')">Customise…</button>
-        <button class="small" onclick="editShuffle('${esc(d.id)}')">Shuffle…</button>
+        <button class="small" onclick="editShuffle('${esc(d.id)}')">🔁 Rotate…</button>
         ${sh.enabled ? `<button class="small" onclick="act('POST','displays/${esc(d.id)}/next')">Next ›</button>` : ''}
         <button class="small" onclick="act('POST','displays/${esc(d.id)}/identify',null,'Showing ID on screen')">Identify</button>
         <button class="small" onclick="act('POST','displays/${esc(d.id)}/reload',null,'Reloading')">Reload</button>
@@ -459,32 +459,71 @@ function addDisplay(){
 function sleepAll(sleep){ act('POST', 'sleep-all', { sleep }, sleep ? 'All displays asleep' : 'All displays awake'); }
 function identifyAll(){ S.displays.forEach(d => api('POST', 'displays/' + encodeURIComponent(d.id) + '/identify')); toast('Every iPad is showing its number'); }
 
+// ---------------- Layout rotation (per screen, each layout with its own time) ----------------
+const UNIT = { s: 1, m: 60, h: 3600 };
+const fmtDur = secs => secs % 3600 === 0 ? secs / 3600 + 'h' : secs % 60 === 0 ? secs / 60 + 'm' : secs >= 60 ? Math.floor(secs / 60) + 'm ' + secs % 60 + 's' : secs + 's';
+const splitDur = secs => secs % 3600 === 0 && secs >= 3600 ? [secs / 3600, 'h'] : secs % 60 === 0 && secs >= 60 ? [secs / 60, 'm'] : [secs, 's'];
+let ROT = null;
 function editShuffle(id){
-  const d = S.displays.find(x => x.id === id), sh = d.shuffle || { layouts: [], interval: 60 };
-  const dlg = $('#dlg');
-  dlg.innerHTML = `
-    <h2>Shuffle — ${esc(d.name)}</h2>
-    <p class="muted">The display rotates through the layouts you tick. Choosing a single layout from the dropdown later turns shuffle off.</p>
-    <div class="chips">${S.layouts.filter(l => !l.hidden || sh.layouts.includes(l.id)).map(l => `<label><input type="checkbox" value="${esc(l.id)}" ${sh.layouts.includes(l.id)?'checked':''}> ${esc(l.name)}</label>`).join('')}</div>
-    <div class="row" style="margin-top:12px">
-      <label class="f">Change every<select id="sh-int">
-        ${[[15,'15 seconds'],[30,'30 seconds'],[60,'1 minute'],[120,'2 minutes'],[300,'5 minutes'],[600,'10 minutes'],[1800,'30 minutes'],[3600,'1 hour']]
-          .map(([v,t]) => `<option value="${v}" ${v===sh.interval?'selected':''}>${t}</option>`).join('')}</select></label>
-      <label class="row"><input type="checkbox" id="sh-rand" ${sh.random?'checked':''}> random order</label>
-    </div>
-    <div class="row" style="margin-top:14px">
-      <button class="primary" id="sh-save">Start shuffle</button>
-      ${sh.enabled ? '<button id="sh-off">Stop shuffle</button>' : ''}
-      <button onclick="$('#dlg').close()">Cancel</button>
-    </div>`;
-  dlg.showModal();
-  $('#sh-save').onclick = async () => {
-    const layouts = [...dlg.querySelectorAll('.chips input:checked')].map(i => i.value);
-    if (layouts.length < 2) return toast('Pick at least two layouts');
-    await act('POST', 'displays/' + encodeURIComponent(id), { shuffle: { enabled: true, layouts, interval: +$('#sh-int').value, random: $('#sh-rand').checked } }, 'Shuffle on');
-    dlg.close();
-  };
-  if ($('#sh-off')) $('#sh-off').onclick = async () => { await act('POST', 'displays/' + encodeURIComponent(id), { shuffle: { enabled: false } }, 'Shuffle off'); dlg.close(); };
+  const d = S.displays.find(x => x.id === id), sh = d.shuffle || {};
+  const def = sh.interval || 60;
+  ROT = { id, def, random: !!sh.random, items: (sh.layouts || []).filter(l => S.layouts.find(x => x.id === l)).map(l => ({ id: l, secs: (sh.times && sh.times[l]) || def })), also: [] };
+  drawRot(); $('#dlg').showModal();
+}
+function rotRead(){
+  document.querySelectorAll('#rot-items [data-i]').forEach(row => {
+    const i = +row.dataset.i, n = +row.querySelector('.r-n').value, u = row.querySelector('.r-u').value;
+    if (n > 0) ROT.items[i].secs = Math.round(n * UNIT[u]);
+  });
+  const dn = +($('#rot-dn') || {}).value, du = ($('#rot-du') || {}).value;
+  if (dn > 0 && du) ROT.def = Math.round(dn * UNIT[du]);
+  ROT.random = !!($('#rot-rand') || {}).checked;
+  ROT.also = [...document.querySelectorAll('.rot-also:checked')].map(x => x.value);
+}
+function drawRot(){
+  const d = S.displays.find(x => x.id === ROT.id), avail = S.layouts.filter(l => !l.hidden && !ROT.items.some(x => x.id === l.id));
+  const unitSel = (cls, u) => `<select class="${cls}" style="width:auto">${[['s','sec'],['m','min'],['h','hours']].map(([v,n]) => `<option value="${v}" ${u===v?'selected':''}>${n}</option>`).join('')}</select>`;
+  const total = ROT.items.reduce((a, x) => a + x.secs, 0);
+  $('#dlg').innerHTML = `<h2>🔁 Rotate layouts — ${esc(d.name || d.id)} <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
+    <p class="muted">This screen shows each layout below for its own time, then moves on, and starts again at the top.</p>
+    <div id="rot-items" class="list">${ROT.items.map((it, i) => { const [n, u] = splitDur(it.secs), l = S.layouts.find(x => x.id === it.id); return `
+      <div class="item" data-i="${i}"><span class="badge">${i + 1}</span><strong class="grow">${esc(l ? l.name : it.id)}</strong>
+        <span class="muted">for</span><input type="number" class="r-n" min="1" value="${n}" style="width:70px">${unitSel('r-u', u)}
+        <button class="small" ${i ? '' : 'disabled'} onclick="rotRead();rotMove(${i},-1)" title="Earlier">▲</button>
+        <button class="small" ${i < ROT.items.length - 1 ? '' : 'disabled'} onclick="rotRead();rotMove(${i},1)" title="Later">▼</button>
+        <button class="small danger" onclick="rotRead();ROT.items.splice(${i},1);drawRot()" title="Remove">✕</button></div>`; }).join('') || '<p class="muted">No layouts yet — add two or more below.</p>'}</div>
+    <div class="row" style="margin-top:8px"><select id="rot-add" class="grow"><option value="">+ Add a layout…</option>${avail.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>
+      <span class="muted">for</span><input type="number" id="rot-dn" min="1" value="${splitDur(ROT.def)[0]}" style="width:70px">${unitSel('', splitDur(ROT.def)[1]).replace('<select class=""', '<select id="rot-du"')}</div>
+    <div class="row"><label class="row muted"><input type="checkbox" id="rot-rand" ${ROT.random ? 'checked' : ''}> random order instead</label>
+      <span class="grow"></span><span class="muted" id="rot-total">${ROT.items.length >= 2 ? 'One full round: ' + fmtDur(total) : ''}</span></div>
+    ${S.displays.length > 1 ? `<div class="row" style="margin-top:6px"><span class="muted">Also run this on:</span>${S.displays.filter(x => x.id !== ROT.id).map(x => `<label class="row muted"><input type="checkbox" class="rot-also" value="${esc(x.id)}" ${ROT.also.includes(x.id) ? 'checked' : ''}> ${esc(x.name || x.id)}</label>`).join('')}</div>
+      <p class="muted" style="margin-top:2px">Screens set up together start together, so they change in step.</p>` : ''}
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="rotSave()">${d.shuffle && d.shuffle.enabled ? 'Save' : 'Start rotating'}</button>
+      ${d.shuffle && d.shuffle.enabled ? `<button onclick="rotStop()">Stop rotating</button>` : ''}<button onclick="$('#dlg').close()">Cancel</button></div>`;
+  document.querySelectorAll('#rot-items .r-n, #rot-items .r-u').forEach(el => el.addEventListener('input', () => {
+    rotRead(); const t = ROT.items.reduce((a, x) => a + x.secs, 0); if (ROT.items.length >= 2) $('#rot-total').textContent = 'One full round: ' + fmtDur(t);
+  }));
+  $('#rot-add').onchange = e => { if (!e.target.value) return; rotRead(); ROT.items.push({ id: e.target.value, secs: ROT.def }); drawRot(); };
+}
+function rotMove(i, by){ const j = i + by; [ROT.items[i], ROT.items[j]] = [ROT.items[j], ROT.items[i]]; drawRot(); }
+async function rotSave(){
+  rotRead();
+  if (ROT.items.length < 2) return toast('Add at least two layouts');
+  const shuffle = { enabled: true, layouts: ROT.items.map(x => x.id), times: Object.fromEntries(ROT.items.map(x => [x.id, x.secs])), interval: ROT.def, random: ROT.random, restart: true };
+  const ids = [ROT.id].concat(ROT.also);
+  await api('POST', 'rotation', { displays: ids, shuffle });
+  toast(ids.length > 1 ? `Rotating on ${ids.length} screens, in step` : 'Rotating');
+  $('#dlg').close(); await load(true);
+}
+async function rotStop(){ await act('POST', 'displays/' + encodeURIComponent(ROT.id), { shuffle: { enabled: false } }, 'Rotation off'); $('#dlg').close(); }
+// "Clocks (2m) · next: Weather in 0:42" on each rotating screen's card
+function rotStatus(d){
+  const sh = d.shuffle || {}; if (!sh.enabled) return '';
+  const ids = (sh.layouts || []).filter(id => S.layouts.find(l => l.id === id)); if (ids.length < 2) return '';
+  const cur = ids[sh.index % ids.length], dur = (sh.times && sh.times[cur]) || sh.interval || 60;
+  const left = Math.max(0, Math.round(((sh.at || 0) + dur * 1000 - (Date.now() + offset)) / 1000));
+  const name = id => (S.layouts.find(l => l.id === id) || {}).name || id;
+  return `🔁 ${esc(name(cur))} <span class="muted">· ${sh.random ? 'next (random)' : 'next: ' + esc(name(ids[(sh.index + 1) % ids.length]))} in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`;
 }
 
 // ---------------- Timers ----------------
@@ -1824,7 +1863,7 @@ function renderStatus(){
     card.querySelector('[data-seen]').textContent = (online ? (d.sleep ? 'Online · asleep' : 'Online') : 'Offline · last seen ' + ago(d.lastSeen)) +
       (d.info && d.info.ua ? ' · ' + deviceName(d.info.ua) : '') + (d.info && d.info.ip ? ' · ' + d.info.ip.replace('::ffff:','') : '') +
       (inWall ? ` · wall ${inWall[0]+1},${inWall[1]+1}` : '');
-    const sh = card.querySelector('[data-showing]'); if (sh) sh.textContent = 'now: ' + layoutName(S.showing[d.id]);
+    const rt = card.querySelector('[data-rot]'); if (rt) rt.innerHTML = rotStatus(d);
     const st = S.soundStatus[d.id], dv = st && st.v;
     card.querySelector('[data-sound]').innerHTML = soundBadge(d) + (S.online[d.id] && dv ? (dv === S.appVersion
       ? `<span class="ver">v${esc(dv)}</span>` : `<span class="ver" style="color:#ffd27a;border-color:rgba(255,176,0,0.4)" title="This iPad is still on an older page; it reloads itself, or press Reload">v${esc(dv)} · old page</span>`) : '') +
@@ -1856,6 +1895,8 @@ setInterval(() => {
 
 $('#url-hint').textContent = location.origin + '/d/1';
 setInterval(() => checkUpdate().catch(() => {}), 30 * 60000);
+// rotation countdowns tick every second between refreshes
+setInterval(() => { if (!S) return; S.displays.forEach(d => { const c = document.querySelector(`[data-display="${CSS.escape(d.id)}"] [data-rot]`); if (c) c.innerHTML = rotStatus(d); }); }, 1000);
 load(true);
 loadPhotos().then(() => renderWall()).catch(() => {});
 checkUpdate().catch(() => {});
