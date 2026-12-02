@@ -154,10 +154,15 @@ if ($Ffmpeg -and -not (Test-Path $ffExe)) {
 Say "Installing to $InstallDir"
 Stop-Hub
 New-Item -ItemType Directory -Force -Path $InstallDir, "$InstallDir\data", "$InstallDir\public", $PhotosDir, "$InstallDir\videos" | Out-Null
-Copy-Item (Join-Path $Source 'server.js'), (Join-Path $Source 'package.json') $InstallDir -Force
-Copy-Item (Join-Path $Source 'public\*') "$InstallDir\public" -Recurse -Force
-foreach ($f in 'README.md', 'CHANGELOG.md', 'update.ps1', 'install-windows.ps1', 'install.cmd') {
-  if (Test-Path (Join-Path $Source $f)) { Copy-Item (Join-Path $Source $f) $InstallDir -Force }
+# Re-running from inside the install folder (e.g. C:\WarRoom) is fine: the files are already in place
+$sameDir = (Resolve-Path $Source).Path.TrimEnd('\') -eq (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path.TrimEnd('\')
+if ($sameDir) { Say 'Running from the install folder: keeping the files that are there' }
+else {
+  Copy-Item (Join-Path $Source 'server.js'), (Join-Path $Source 'package.json') $InstallDir -Force
+  Copy-Item (Join-Path $Source 'public\*') "$InstallDir\public" -Recurse -Force
+  foreach ($f in 'README.md', 'CHANGELOG.md', 'update.ps1', 'install-windows.ps1', 'install.cmd') {
+    if (Test-Path (Join-Path $Source $f)) { Copy-Item (Join-Path $Source $f) $InstallDir -Force }
+  }
 }
 # Where updates come from (read by update.ps1 and the admin's Update button)
 @{ repo = $Repo; branch = $Branch; port = $Port; autoUpdate = [bool]$AutoUpdate } | ConvertTo-Json |
