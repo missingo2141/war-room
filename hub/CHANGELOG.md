@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.10.0 — 2026-12-02
+- **Name look** for clocks (digital and analog), countdowns and age panels: make the city name **Large / Huge / Giant**, give it its own colour (same as the clock, white, or red, green, amber, blue, orange, purple, pink, cyan, yellow, lime), and pick a style — plain, glowing, a **coloured tag** behind the name, or a **coloured bar** across the top of that panel. Find it under each panel in the layout editor. The digits and analog face resize to make room.
+
 ## 1.9.1 — 2026-12-01
 - Train map tidy-up after seeing it on the real wall: trains are now small carriage shapes with a headlight showing the direction (they were big house-like markers); only the named interchanges get bold labels; badges show at most four lines (Sydney Trains T lines first) plus "+N"; thinner track; softer platform glow; train labels only in the city close-up; the legend lists only lines with trains running; inner Sydney view moved north so less of the screen is Botany Bay.
 

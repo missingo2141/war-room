@@ -322,6 +322,30 @@
   var TYPES = {};
 
   // --- The classic LED readout used by most panel types ---
+  // ---------- Clock names: bigger, coloured, tagged ----------
+  var LABEL_EXTRA = { pink: '#ff6ad5', cyan: '#2ff3e0', yellow: '#ffe84a', lime: '#b6ff3a' };
+  var LABEL_SCALE = { normal: 1, large: 1.6, huge: 2.3, giant: 3.2 };
+  function labelHex(o) {
+    var c = o.cfg.labelColor || 'dim';
+    if (c === 'dim') return null;
+    if (c === 'match') return o.col.lit;
+    if (COLORS[c]) return COLORS[c].lit;
+    return LABEL_EXTRA[c] || null;
+  }
+  function styleLabel(o) {
+    var el = o.label, hex = labelHex(o), st = o.cfg.labelStyle || 'plain';
+    if (!el) return;
+    el.style.color = hex || ''; el.style.textShadow = ''; el.style.background = ''; el.style.padding = ''; el.style.borderRadius = ''; el.style.fontWeight = '';
+    o.el.style.boxShadow = '';
+    var big = (o.cfg.labelSize || 'normal') !== 'normal';
+    if (big) el.style.fontWeight = '800';
+    if (st === 'glow') el.style.textShadow = '0 0 10px ' + (hex || '#ffffff') + ', 0 0 24px ' + (hex || '#ffffff');
+    if (st === 'tag') { el.style.background = hex || 'rgba(255,255,255,0.85)'; el.style.color = '#05070a'; el.style.padding = '0.18em 0.5em 0.18em 0.85em'; el.style.borderRadius = '0.3em'; el.style.fontWeight = '800'; }
+    if (st === 'bar') o.el.style.boxShadow = 'inset 0 ' + Math.max(6, Math.round(o.el.clientHeight * 0.035)) + 'px 0 ' + (hex || o.col.lit);
+    toggleClass(el, 'lbl-tag', st === 'tag');
+  }
+  function labelScale(o) { return LABEL_SCALE[o.cfg.labelSize] || 1; }
+
   function buildDigits(o) {
     o.el.innerHTML =
       '<div class="digits"><div class="ghost"></div><div class="lit"></div></div>' +
@@ -335,6 +359,7 @@
     o.ghost.style.color = o.col.ghost;
     o.lit.style.color = o.col.lit;
     o.lit.style.textShadow = '0 0 12px ' + o.col.glow + ', 0 0 28px ' + o.col.glow;
+    styleLabel(o);
   }
   function setText(o, key, el, txt) {
     if (o[key] === txt) return false;
@@ -355,8 +380,10 @@
     var pw = o.el.clientWidth, ph = o.el.clientHeight;
     if (!pw || !ph) return;
     var lines = (o.labelText ? 1 : 0) + (o.subText ? 0.7 : 0) + (o.sub2Text ? 0.7 : 0);
-    var labelSize = Math.max(10, Math.min(pw * 0.055, ph * 0.075, 44));
+    var ls = labelScale(o), labelSize = Math.max(10, Math.min(pw * 0.055, ph * 0.075, 44)) * ls;
+    labelSize = Math.min(labelSize, ph * 0.2);
     o.label.style.fontSize = labelSize + 'px';
+    if (o.cfg.labelStyle === 'bar') styleLabel(o);
     o.sub.style.fontSize = (labelSize * (o.cfg.dateLarge ? 1.05 : 0.62)) + 'px';
     toggleClass(o.sub, 'big', !!o.cfg.dateLarge);
     o.sub2.style.fontSize = (labelSize * 0.62) + 'px';
@@ -370,7 +397,7 @@
     var w = ref.offsetWidth, h = ref.offsetHeight;
     if (!w || !h) return;
     var availW = pw * 0.9;
-    var availH = ph * (lines ? 0.66 : 0.8) - lines * labelSize * 2;
+    var availH = ph * (lines ? 0.66 : 0.8) - lines * labelSize * (ls > 1 ? 1.6 : 2) - (o.subText ? (labelSize / ls) * 0.7 : 0);
     var scale = Math.min(availW / w, Math.max(availH, ph * 0.2) / h);
     o.digits.style.fontSize = Math.max(8, Math.floor(probe * scale)) + 'px';
   }
@@ -685,7 +712,7 @@
     build: function (o) {
       o.el.innerHTML = '<canvas class="analog"></canvas><div class="label"></div><div class="sub"></div>';
       o.canvas = o.el.querySelector('canvas'); o.label = o.el.querySelector('.label'); o.sub = o.el.querySelector('.sub');
-      setTxt(o.label, o.cfg.label || '');
+      setTxt(o.label, o.cfg.label || ''); styleLabel(o);
     },
     render: function (o, t) {
       var p = o.cfg, d = zoned(p.tz, t);
@@ -702,11 +729,13 @@
     },
     fit: function (o) {
       var pw = o.el.clientWidth, ph = o.el.clientHeight;
-      var labelSize = Math.max(10, Math.min(pw * 0.055, ph * 0.06, 40));
+      var labelSize = Math.min(Math.max(10, Math.min(pw * 0.055, ph * 0.06, 40)) * labelScale(o), ph * 0.16);
       o.label.style.fontSize = labelSize + 'px';
+      if (o.cfg.labelStyle === 'bar') styleLabel(o);
       o.sub.style.fontSize = labelSize * (o.cfg.dateLarge ? 1.05 : 0.62) + 'px';
       toggleClass(o.sub, 'big', !!o.cfg.dateLarge);
-      var size = Math.floor(Math.min(pw * 0.88, ph * 0.86 - labelSize * (o.cfg.dateLarge ? 4 : 3.2)));
+      var base = labelSize / labelScale(o); // room for the name at its chosen size, plus the date line
+      var size = Math.floor(Math.min(pw * 0.88, ph * 0.86 - labelSize * 1.5 - base * (o.cfg.dateLarge ? 2.4 : 1.6)));
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (size < 10 || o.canvas.width === size * dpr) return;
       o.canvas.style.width = o.canvas.style.height = size + 'px';

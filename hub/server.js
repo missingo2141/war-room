@@ -1247,6 +1247,13 @@ const COLORS = ['red', 'green', 'amber', 'blue', 'white', 'orange', 'purple'];
 const SOUNDS = ['none', 'chime', 'beep', 'bell', 'siren', 'klaxon', 'pips', 'arcade', 'whoop'];
 const color = c => (COLORS.includes(c) ? c : 'red');
 const sound = s => (SOUNDS.includes(s) ? s : 'none');
+// How a clock's name is shown: size, colour and style (to tell clocks apart at a glance)
+const LABEL_COLORS = ['dim', 'white', 'match', 'red', 'green', 'amber', 'blue', 'orange', 'purple', 'pink', 'cyan', 'yellow', 'lime'];
+const labelLook = p => ({
+  labelSize: ['normal', 'large', 'huge', 'giant'].includes(p.labelSize) ? p.labelSize : 'normal',
+  labelColor: LABEL_COLORS.includes(p.labelColor) ? p.labelColor : 'dim',
+  labelStyle: ['plain', 'glow', 'tag', 'bar'].includes(p.labelStyle) ? p.labelStyle : 'plain'
+});
 const tzOr = (tz, dflt) => (tz && validTz(tz) ? tz : dflt);
 const str = (v, n) => String(v == null ? '' : v).slice(0, n || 60);
 const DATE_FORMATS = ['none', 'day', 'date', 'daydate', 'full', 'numeric', 'iso'];
@@ -1259,11 +1266,11 @@ function cleanPanel(p) {
       const tz = tzOr(p.tz, 'UTC');
       return { type: 'clock', label: str(p.label || tz, 40), tz, color: color(p.color),
         showSeconds: p.showSeconds !== false, dateFormat: dateFmt(p.dateFormat, p.showDay ? 'daydate' : 'none'), dateLarge: !!p.dateLarge,
-        hour12: !!p.hour12, chime: sound(p.chime) };
+        hour12: !!p.hour12, chime: sound(p.chime), ...labelLook(p) };
     }
     case 'analog':
       return { type: 'analog', label: str(p.label, 40), tz: tzOr(p.tz, 'UTC'), color: color(p.color), showSeconds: p.showSeconds !== false,
-        dateFormat: dateFmt(p.dateFormat, 'day'), dateLarge: !!p.dateLarge, showDigital: p.showDigital !== false };
+        dateFormat: dateFmt(p.dateFormat, 'day'), dateLarge: !!p.dateLarge, showDigital: p.showDigital !== false, ...labelLook(p) };
     case 'timer':
       return { type: 'timer', timerId: str(p.timerId), style: p.style === 'hazard' ? 'hazard' : 'led' };
     case 'spawn': {
@@ -1276,10 +1283,10 @@ function cleanPanel(p) {
     case 'countdown':
       return { type: 'countdown', label: str(p.label || 'Countdown', 50), target: dt(p.target) || '2030-01-01T00:00',
         tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['auto', 'days', 'weeks', 'ymd', 'hours'].includes(p.format) ? p.format : 'auto',
-        color: color(p.color), sound: sound(p.sound), flash: !!p.flash };
+        color: color(p.color), sound: sound(p.sound), flash: !!p.flash, ...labelLook(p) };
     case 'age':
       return { type: 'age', label: str(p.label || 'Age', 50), birth: dt(p.birth) || '1990-01-01T00:00',
-        tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['ymd', 'years', 'days', 'seconds'].includes(p.format) ? p.format : 'ymd', color: color(p.color) };
+        tz: p.tz && validTz(p.tz) ? p.tz : '', format: ['ymd', 'years', 'days', 'seconds'].includes(p.format) ? p.format : 'ymd', color: color(p.color), ...labelLook(p) };
     case 'alarm':
       return { type: 'alarm', alarmId: str(p.alarmId), color: color(p.color), showSeconds: !!p.showSeconds,
         dateFormat: dateFmt(p.dateFormat, 'daydate'), dateLarge: !!p.dateLarge };
