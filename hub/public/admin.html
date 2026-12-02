@@ -1645,7 +1645,8 @@ function renderStatus(){
     const sh = card.querySelector('[data-showing]'); if (sh) sh.textContent = 'now: ' + layoutName(S.showing[d.id]);
     const st = S.soundStatus[d.id], dv = st && st.v;
     card.querySelector('[data-sound]').innerHTML = soundBadge(d) + (S.online[d.id] && dv ? (dv === S.appVersion
-      ? `<span class="ver">v${esc(dv)}</span>` : `<span class="ver" style="color:#ffd27a;border-color:rgba(255,176,0,0.4)" title="This iPad is still on an older page; it reloads itself, or press Reload">v${esc(dv)} · old page</span>`) : '');
+      ? `<span class="ver">v${esc(dv)}</span>` : `<span class="ver" style="color:#ffd27a;border-color:rgba(255,176,0,0.4)" title="This iPad is still on an older page; it reloads itself, or press Reload">v${esc(dv)} · old page</span>`) : '') +
+      (S.jsErrors && S.jsErrors[d.id] && Date.now() - S.jsErrors[d.id].at < 3600000 ? `<div style="color:#ff7b7b;font-size:12px;margin-top:4px">⚠ Page error ${ago(S.jsErrors[d.id].at)}: ${esc(S.jsErrors[d.id].msg)} (line ${S.jsErrors[d.id].line})</div>` : '');
   });
   S.timers.forEach(t => {
     const card = document.querySelector(`[data-timer="${CSS.escape(t.id)}"]`); if (!card) return;

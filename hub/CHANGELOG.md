@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.11.1 — 2026-12-02
+- **iPad diagnostics**: if an iPad's page hits an error, the CONNECTING screen now says what it is, the error is written to `data\hub.log` with the iPad's number and iOS version, and the iPad's card in the admin shows it in red. If an iPad is still on CONNECTING after 20 seconds with no error, it says it can't reach the hub (Wi-Fi or hub not running).
+
 ## 1.11.0 — 2026-12-02
 - **Mini weather on clocks**: turn on *Mini weather* for any digital clock and pick left or right. It shows the weather icon, the temperature (°C or °F) and today's high / low, with conditions optional. It works out the place from the clock's name automatically, or use *Find place…*; picking a city as the clock's timezone sets it too.
 - **Weather panels get the Name look options** (size, colour, plain / glowing / tag / bar), the same as clocks. "Same as the clock" uses the weather colour.

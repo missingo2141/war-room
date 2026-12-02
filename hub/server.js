@@ -1392,6 +1392,7 @@ const timerElapsed = (t, now) => t.accumulated + (t.running ? now - t.startedAt 
 
 // ---------- Public endpoints (no PIN): what an iPad tap can do ----------
 const soundStatus = {};
+const jsErrors = {}; // last page error each iPad reported (shown on its admin card)
 async function publicApi(req, res, parts) {
   const [, , , kind, id, sub, iid, action] = parts; // /api/public/<kind>/...
   if (req.method === 'GET' && kind === 'mirror' && id) {
@@ -1406,6 +1407,14 @@ async function publicApi(req, res, parts) {
   }
   if (req.method !== 'POST') return json(res, 405, {});
   if (kind === 'alerts' && id) { dismissAlert(id); return json(res, 200, { ok: true }); }
+  if (kind === 'jserror') {
+    const body = await readBody(req).catch(() => ({})) || {};
+    const m = String(body.path || '').match(/^\/d\/([^/?#]+)/), did = m ? decodeURIComponent(m[1]) : '?';
+    const e = { msg: str(body.msg || '', 300), line: +body.line || 0, src: str(body.src || '', 60), at: Date.now(), ua: String(req.headers['user-agent'] || '').slice(0, 200) };
+    if (!jsErrors[did] || Date.now() - jsErrors[did].at > 5000 || jsErrors[did].msg !== e.msg) console.log(`[ipad ${did}] page error: ${e.msg} (${e.src} line ${e.line}) — ${e.ua}`);
+    jsErrors[did] = e;
+    return json(res, 200, { ok: true });
+  }
   if (kind === 'status' && id) {
     // Each iPad reports whether iOS is letting it play sound (it needs one tap after loading)
     const d = byId(state.displays, id);
@@ -1445,7 +1454,7 @@ async function api(req, res, parts) {
     if (demo.active) for (const d of state.displays) showing[d.id] = 'demo';
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
     const settings = { ...state.settings, tfnswKey: state.settings.tfnswKey ? '••••••••' + state.settings.tfnswKey.slice(-4) : '' };
-    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, jsErrors, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
   }
 
