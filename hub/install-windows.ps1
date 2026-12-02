@@ -206,7 +206,10 @@ if ($Https -and -not (Test-Path $pfxFile)) {
     -TextExtension @("2.5.29.17={text}$($san -join '&')", '2.5.29.37={text}1.3.6.1.5.5.7.3.1')
   Export-Certificate -Cert $ca -FilePath $caFile -Type CERT | Out-Null
   $pw = ConvertTo-SecureString 'warroom' -AsPlainText -Force
-  Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain | Out-Null
+  # Node (OpenSSL 3) can't read the old TripleDES/RC2 PFX encryption, so ask for AES256 (Server 2019+ / Windows 10 1709+)
+  try { Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain -CryptoAlgorithmOption AES256_SHA256 -ErrorAction Stop | Out-Null }
+  catch { Say 'This Windows cannot write AES256 certificate files; using the older format (HTTPS may not start on newer Node versions)' Yellow
+          Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain | Out-Null }
   Say "HTTPS certificate covers: $($san -join ', ')" Green
 }
 $HttpsOn = Test-Path $pfxFile

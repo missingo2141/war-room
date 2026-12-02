@@ -140,6 +140,11 @@ function loadState() {
   state.settings = Object.assign({}, d.settings, state.settings || {});
   state.settings.schedule = Object.assign({}, d.settings.schedule, state.settings.schedule || {});
   for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras', 'streams']) if (!Array.isArray(state[k])) state[k] = d[k];
+  // Alarms stay up for at least 15 minutes (older alarms were set in seconds, 5 minutes by default)
+  for (const a of state.alarms) {
+    if (!(a.duration >= 900)) a.duration = 900;
+    if (a.soundFor === undefined) a.soundFor = 300;
+  }
   state.wall = Object.assign({}, d.wall, state.wall || {});
   state.screensaver = Object.assign({}, d.screensaver, state.screensaver || {});
   if (state.wall.cols === 3 && state.wall.rows === 2 && !Object.keys(state.wall.cells || {}).length) state.wall = d.wall;
@@ -1225,7 +1230,8 @@ setInterval(() => {
     }
     if (al.snoozeUntil && now >= al.snoozeUntil) { al.snoozeUntil = 0; fire = true; changed = true; }
     if (fire) raiseAlert({ title: al.label || 'Alarm', sub: hhmm(p), color: al.color, sound: al.sound, flash: true,
-      displays: al.displays || [], until: now + (al.duration || 300) * 1000, source: 'alarm:' + al.id, alarmId: al.id });
+      displays: al.displays || [], until: now + Math.max(900, al.duration || 900) * 1000, source: 'alarm:' + al.id, alarmId: al.id, ringingSince: now,
+      soundUntil: al.soundFor ? now + al.soundFor * 1000 : 0 });
   }
   if (firedAlarms.size > 500) firedAlarms.clear();
 
@@ -1419,7 +1425,8 @@ function applyAlarmFields(a, b) {
   if (b.enabled !== undefined) a.enabled = !!b.enabled;
   if (b.sound !== undefined) a.sound = sound(b.sound);
   if (b.color !== undefined) a.color = color(b.color);
-  if (b.duration !== undefined) a.duration = Math.max(10, Math.min(3600, parseInt(b.duration, 10) || 300));
+  if (b.duration !== undefined) a.duration = Math.max(900, Math.min(86400, parseInt(b.duration, 10) || 900)); // 15 min minimum; 86400 = until dismissed
+  if (b.soundFor !== undefined) a.soundFor = Math.max(0, Math.min(86400, parseInt(b.soundFor, 10) || 0)); // 0 = the whole time
   if (Array.isArray(b.displays)) a.displays = b.displays.map(String);
 }
 const timerElapsed = (t, now) => t.accumulated + (t.running ? now - t.startedAt : 0);
@@ -1780,7 +1787,7 @@ async function api(req, res, parts) {
   if (kind === 'alarms') {
     if (method === 'POST' && !id) {
       const a = { id: uniqueId(state.alarms, body.label || 'alarm'), label: 'Alarm', time: '07:00', days: [], enabled: true,
-        sound: 'bell', color: 'amber', duration: 300, displays: [], snoozeUntil: 0 };
+        sound: 'bell', color: 'amber', duration: 900, soundFor: 300, displays: [], snoozeUntil: 0 };
       applyAlarmFields(a, body);
       state.alarms.push(a);
       return done({ ok: true, id: a.id });
@@ -2102,7 +2109,10 @@ if (fs.existsSync(PFX)) {
     secure.keepAliveTimeout = 65000; secure.requestTimeout = 0;
     secure.listen(HTTPS_PORT, HOST, () => console.log(`  https:    https://<this-machine>:${HTTPS_PORT}/d/1 (for Twitch)`));
     httpsInfo = { port: HTTPS_PORT };
-  } catch (e) { console.log('[https] could not start:', e.message); }
+  } catch (e) {
+    console.log('[https] could not start:', e.message);
+    if (/unsupported|mac verify|pkcs12/i.test(e.message)) console.log('[https] the certificate file is in an old format: delete data\\https.pfx and run install-windows.ps1 -Https again');
+  }
 }
 
 server.listen(PORT, HOST, () => {

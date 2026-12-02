@@ -580,7 +580,7 @@ function displayChips(selected){
     <div class="muted" style="margin-top:4px">None ticked = all displays.</div>`;
 }
 function editAlarm(id){
-  const a = id ? S.alarms.find(x => x.id === id) : { label:'Alarm', time:'07:00', days:[1,2,3,4,5], enabled:true, sound:'bell', color:'amber', duration:300, displays:[] };
+  const a = id ? S.alarms.find(x => x.id === id) : { label:'Alarm', time:'07:00', days:[1,2,3,4,5], enabled:true, sound:'bell', color:'amber', duration:900, soundFor:300, displays:[] };
   const d = $('#dlg');
   d.innerHTML = `
     <h2>${id ? 'Edit alarm' : 'New alarm'}</h2>
@@ -589,7 +589,8 @@ function editAlarm(id){
       <label class="f">Time<input type="time" id="a-time" value="${esc(a.time)}"></label>
       <label class="f">Sound${soundSelect('a-sound', a.sound)}</label>
       <label class="f">Colour${colorSelect('a-color', a.color)}</label>
-      <label class="f">Ring for (sec)<input type="number" id="a-dur" value="${a.duration}" style="width:90px"></label>
+      <label class="f">Stays on screen<select id="a-dur">${[[900,'15 minutes'],[1800,'30 minutes'],[3600,'1 hour'],[86400,'Until dismissed']].map(([v,n]) => `<option value="${v}" ${Math.max(900, a.duration || 900) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="f">Sound plays<select id="a-sfor">${[[60,'For 1 minute'],[300,'For 5 minutes'],[900,'For 15 minutes'],[0,'The whole time']].map(([v,n]) => `<option value="${v}" ${(a.soundFor === undefined ? 300 : a.soundFor) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     </div>
     <h3>Days</h3>
     <div class="days">${[1,2,3,4,5,6,0].map(n => `<label><input type="checkbox" value="${n}" ${a.days.includes(n)?'checked':''}> ${DAYN[n]}</label>`).join('')}
@@ -600,7 +601,7 @@ function editAlarm(id){
   d.showModal();
   $('#a-try').onclick = () => adminSound($('#a-sound').value);
   $('#a-save').onclick = async () => {
-    const body = { label: $('#a-label').value, time: $('#a-time').value, sound: $('#a-sound').value, color: $('#a-color').value, duration: +$('#a-dur').value,
+    const body = { label: $('#a-label').value, time: $('#a-time').value, sound: $('#a-sound').value, color: $('#a-color').value, duration: +$('#a-dur').value, soundFor: +$('#a-sfor').value,
       days: [...d.querySelectorAll('.days input:checked')].map(i => +i.value), displays: [...d.querySelectorAll('#a-disp input:checked')].map(i => i.value), enabled: true };
     if (id) await act('PUT', 'alarms/' + id, body, 'Saved'); else await act('POST', 'alarms', body, 'Alarm created');
     d.close();
