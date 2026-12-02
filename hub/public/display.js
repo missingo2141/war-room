@@ -347,9 +347,14 @@
   function labelScale(o) { return LABEL_SCALE[o.cfg.labelSize] || 1; }
 
   function buildDigits(o) {
-    o.el.innerHTML =
-      '<div class="digits"><div class="ghost"></div><div class="lit"></div></div>' +
+    var inner = '<div class="digits"><div class="ghost"></div><div class="lit"></div></div>' +
       '<div class="label"></div><div class="sub"></div><div class="sub2"></div>';
+    var side = o.cfg.miniWx === 'left' || o.cfg.miniWx === 'right' ? o.cfg.miniWx : '';
+    if (side) {
+      addClass(o.el, 'mwx-row'); if (side === 'right') addClass(o.el, 'mwx-right');
+      o.el.innerHTML = '<div class="mwx"><div class="mwx-icon"></div><div class="mwx-temp"></div><div class="mwx-cond"></div><div class="mwx-hilo"></div></div><div class="dstack">' + inner + '</div>';
+      o.stack = o.el.querySelector('.dstack'); o.mwx = o.el.querySelector('.mwx');
+    } else o.el.innerHTML = inner;
     o.digits = o.el.querySelector('.digits');
     o.ghost = o.el.querySelector('.ghost');
     o.lit = o.el.querySelector('.lit');
@@ -377,7 +382,8 @@
     return g || l || s2;
   }
   function fitDigits(o) {
-    var pw = o.el.clientWidth, ph = o.el.clientHeight;
+    if (o.mwx) fitMiniWx(o);
+    var host = o.stack || o.el, pw = host.clientWidth, ph = host.clientHeight;
     if (!pw || !ph) return;
     var lines = (o.labelText ? 1 : 0) + (o.subText ? 0.7 : 0) + (o.sub2Text ? 0.7 : 0);
     var ls = labelScale(o), labelSize = Math.max(10, Math.min(pw * 0.055, ph * 0.075, 44)) * ls;
@@ -423,8 +429,42 @@
         if (!lastChime[key] || Date.now() - lastChime[key] > 10000) { lastChime[key] = Date.now(); playSound(p.chime); }
       }
     }
-    return showDigits(o, txt, p.label, bits.join('  \u00B7  '), '', txt.replace(/[0-9 ]/g, '8'));
+    var wxChanged = o.mwx ? updateMiniWx(o) : false; // true makes the panel refit
+    return showDigits(o, txt, p.label, bits.join('  \u00B7  '), '', txt.replace(/[0-9 ]/g, '8')) || wxChanged;
   });
+  // Mini weather beside a clock: icon, temperature, today's high / low
+  function updateMiniWx(o) {
+    var p = o.cfg, w = cfg.weather && p.wkey && cfg.weather[p.wkey];
+    var sig = w ? JSON.stringify([w.tempC != null ? w.tempC : w.temp, w.code, w.isDay, w.days && w.days[0], w.text]) + p.wxUnits : 'none';
+    if (sig === o.mwxSig) return false;
+    o.mwxSig = sig;
+    var q = function (c) { return o.mwx.querySelector('.mwx-' + c); }, u = p.wxUnits || 'C';
+    if (!w) { q('icon').innerHTML = ''; setTxt(q('temp'), '--\u00B0'); setTxt(q('cond'), ''); setTxt(q('hilo'), ''); return true; }
+    var kind = wxKind(w.code, w.isDay), accent = WX_COLOR[kind], tC = w.tempC != null ? w.tempC : w.temp, today = w.days && w.days[0];
+    q('icon').innerHTML = wxSvg(kind, accent);
+    setTxt(q('temp'), toUnit(tC, u) + '\u00B0' + u);
+    q('temp').style.color = accent; q('temp').style.textShadow = '0 0 10px ' + accent;
+    setTxt(q('cond'), p.wxCond ? w.text : '');
+    q('hilo').innerHTML = p.wxHiLo !== false && today ? '<span class="hi">' + toUnit(today.hi, u) + '\u00B0</span> <span class="lo">' + toUnit(today.lo, u) + '\u00B0</span>' : '';
+    return true;
+  }
+  function fitMiniWx(o) {
+    var ph = o.el.clientHeight, pw = o.el.clientWidth;
+    var w = Math.min(pw * 0.24, ph * 0.9);
+    o.mwx.style.width = w + 'px';
+    o.mwx.style.fontSize = Math.max(8, Math.min(w * 0.14, ph * 0.09)) + 'px';
+    var ic = o.mwx.querySelector('.mwx-icon');
+    ic.style.width = ic.style.height = Math.min(w * 0.72, ph * 0.42) + 'px';
+    // shrink until the temperature fits the column and everything fits the height
+    var temp = o.mwx.querySelector('.mwx-temp'), fs = parseFloat(o.mwx.style.fontSize);
+    for (var k = 0; k < 8; k++) {
+      var used = 0; each(o.mwx.children, function (ch) { used += ch.offsetHeight; });
+      var tooWide = temp.scrollWidth > w * 0.94, tooTall = used > ph * 0.92;
+      if (!tooWide && !tooTall) break;
+      fs *= 0.88; o.mwx.style.fontSize = fs + 'px';
+      if (tooTall) { var isz = parseFloat(ic.style.width) * 0.85; ic.style.width = ic.style.height = isz + 'px'; }
+    }
+  }
 
   // --- Shared game timer ---
   TYPES.timer = digitType(function (o, t) {
@@ -651,6 +691,8 @@
         '<div class="wx-cond"></div><div class="wx-hilo"></div><div class="wx-det"></div><div class="wx-label"></div><div class="wx-fc"></div></div>';
       o.box = o.el.querySelector('.wx');
       o.q = function (c) { return o.el.querySelector('.wx-' + c); };
+      o.label = o.q('label');
+      o.label.style.fontSize = (2 * labelScale(o)) + 'em';
     },
     render: function (o) {
       var p = o.cfg, w = cfg.weather && cfg.weather[p.wkey];
@@ -683,6 +725,7 @@
       var wind = u1 === 'F' ? Math.round(w.wind * 0.621) + ' MPH' : w.wind + ' KM/H';
       setTxt(o.q('det'), p.showDetails !== false ? 'FEELS ' + toUnit(fC, u1) + '°' + u1 + '   \u00B7   HUMIDITY ' + w.hum + '%   \u00B7   WIND ' + wind : '');
       setTxt(o.q('label'), label);
+      o.col = { lit: accent }; styleLabel(o);
       var fc = '';
       if (p.showForecast !== false && w.days) {
         each(w.days.slice(1, 1 + (p.days || 3)), function (dd) {

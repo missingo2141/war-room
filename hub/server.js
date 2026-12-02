@@ -230,6 +230,25 @@ function effectiveLayoutId(d) {
   return d.layoutId;
 }
 
+// ---------- Guess a place's coordinates from a clock's name (for its mini weather) ----------
+const geoCache = {};
+function geoGuess(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (key.length < 2) return null;
+  const g = geoCache[key];
+  if (g && (g.lat != null || Date.now() - g.at < 3600000)) return g.lat != null ? g : null;
+  if (!g || !g.busy) {
+    geoCache[key] = { at: Date.now(), busy: true };
+    fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=' + encodeURIComponent(key), { signal: AbortSignal.timeout(8000) })
+      .then(r => r.json()).then(j => {
+        const x = (j.results || [])[0];
+        geoCache[key] = x ? { lat: x.latitude, lon: x.longitude, at: Date.now() } : { at: Date.now() };
+        if (x) broadcast();
+      }).catch(() => { geoCache[key] = { at: Date.now() }; });
+  }
+  return null;
+}
+
 // ---------- Live flights (ADS-B, free community feeds, no key) ----------
 // Fetched only while a screen is showing the flight radar.
 const flights = { at: 0, ac: [], error: '', busy: false, wantedAt: 0, key: '', source: '' };
@@ -1056,6 +1075,17 @@ function payloadFor(client) {
         const list = photoIndex.albums[p.album || ''] || [];
         p.photos = list.slice(0, 3000).map(n => (p.album ? p.album + '/' : '') + n);
       }
+      if (p.type === 'clock' && p.miniWx && p.miniWx !== 'off') {
+        // where: the place picked for it, else look up the clock's own name (or timezone city) once
+        let at = p.wxLat != null && p.wxLon != null ? { lat: p.wxLat, lon: p.wxLon } : null;
+        if (!at) at = geoGuess(p.wxPlace || p.label || String(p.tz).split('/').pop().replace(/_/g, ' '));
+        if (at) {
+          const k = wKey(at.lat, at.lon);
+          refreshWeather(at.lat, at.lon);
+          p.wkey = k;
+          if (weatherCache[k] && weatherCache[k].data) weather[k] = weatherCache[k].data;
+        }
+      }
       if (p.type === 'weather' && Number.isFinite(+p.lat)) {
         const k = wKey(p.lat, p.lon);
         refreshWeather(p.lat, p.lon);
@@ -1254,6 +1284,13 @@ const labelLook = p => ({
   labelColor: LABEL_COLORS.includes(p.labelColor) ? p.labelColor : 'dim',
   labelStyle: ['plain', 'glow', 'tag', 'bar'].includes(p.labelStyle) ? p.labelStyle : 'plain'
 });
+// A small weather readout beside a clock (left or right)
+const miniWx = p => {
+  const lat = p.wxLat === '' || p.wxLat == null ? null : +p.wxLat, lon = p.wxLon === '' || p.wxLon == null ? null : +p.wxLon;
+  return { miniWx: ['off', 'left', 'right'].includes(p.miniWx) ? p.miniWx : 'off', wxPlace: str(p.wxPlace || '', 60),
+    wxLat: Number.isFinite(lat) && Math.abs(lat) <= 90 ? lat : null, wxLon: Number.isFinite(lon) && Math.abs(lon) <= 180 ? lon : null,
+    wxUnits: p.wxUnits === 'F' ? 'F' : 'C', wxHiLo: p.wxHiLo !== false, wxCond: !!p.wxCond };
+};
 const tzOr = (tz, dflt) => (tz && validTz(tz) ? tz : dflt);
 const str = (v, n) => String(v == null ? '' : v).slice(0, n || 60);
 const DATE_FORMATS = ['none', 'day', 'date', 'daydate', 'full', 'numeric', 'iso'];
@@ -1266,7 +1303,7 @@ function cleanPanel(p) {
       const tz = tzOr(p.tz, 'UTC');
       return { type: 'clock', label: str(p.label || tz, 40), tz, color: color(p.color),
         showSeconds: p.showSeconds !== false, dateFormat: dateFmt(p.dateFormat, p.showDay ? 'daydate' : 'none'), dateLarge: !!p.dateLarge,
-        hour12: !!p.hour12, chime: sound(p.chime), ...labelLook(p) };
+        hour12: !!p.hour12, chime: sound(p.chime), ...labelLook(p), ...miniWx(p) };
     }
     case 'analog':
       return { type: 'analog', label: str(p.label, 40), tz: tzOr(p.tz, 'UTC'), color: color(p.color), showSeconds: p.showSeconds !== false,
@@ -1302,7 +1339,7 @@ function cleanPanel(p) {
       return { type: 'weather', label: str(p.label, 40), lat: Math.max(-90, Math.min(90, +p.lat || 0)), lon: Math.max(-180, Math.min(180, +p.lon || 0)),
         units: ['C', 'F', 'CF', 'FC'].includes(p.units) ? p.units : 'C', color: p.color === 'auto' ? 'auto' : color(p.color),
         showHiLo: p.showHiLo !== false, showCondition: p.showCondition !== false, showDetails: p.showDetails !== false,
-        showForecast: p.showForecast !== false, days: Math.max(1, Math.min(4, parseInt(p.days, 10) || 3)) };
+        showForecast: p.showForecast !== false, days: Math.max(1, Math.min(4, parseInt(p.days, 10) || 3)), ...labelLook(p) };
     case 'photos':
       return { type: 'photos', album: str(p.album, 80).replace(/[\\/]/g, ''), interval: Math.max(3, Math.min(3600, parseInt(p.interval, 10) || 20)),
         order: p.order === 'name' ? 'name' : 'random', fit: p.fit === 'contain' ? 'contain' : 'cover', caption: !!p.caption, color: color(p.color) };
