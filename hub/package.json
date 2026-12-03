@@ -1,6 +1,6 @@
 {
   "name": "war-room-hub",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "Central server for wall-mounted iPad war-room clocks and game timers",
   "main": "server.js",
   "scripts": {

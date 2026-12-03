@@ -210,8 +210,10 @@
     tryPlay(sndEl, function () { setSoundState('ready'); }, function () { setSoundState('locked'); });
   }
   function playSound(name) {
-    if (!name || name === 'none' || !SOUNDS[name] || soundMuted || SILENT) return;
-    sndEl.src = wavUrl(name, soundVolume);
+    if (!name || name === 'none' || soundMuted || SILENT) return;
+    var file = String(name).indexOf('file:') === 0;
+    if (!file && !SOUNDS[name]) return;
+    sndEl.src = file ? '/sounds/' + encodeURIComponent(name.slice(5)) : wavUrl(name, soundVolume); // uploaded sounds play as they are
     tryPlay(sndEl, function () { setSoundState('ready'); }, function () { setSoundState('locked'); });
   }
   function audioReady() { return soundUnlocked; }
@@ -251,6 +253,8 @@
       // Solid black overlay; only the tint layer and the text flash
       $('alert-tint').style.backgroundColor = 'rgba(' + c.rgb + ',0.3)';
       toggleClass(el, 'flash', a.flash !== false);
+      var img = $('alert-img');
+      if (a.image) { img.src = a.image; addClass(el, 'has-img'); } else { img.removeAttribute('src'); removeClass(el, 'has-img'); }
       addClass(body, 'alerting');
       lastAlertSound = 0;
       fitAlert();
@@ -268,6 +272,12 @@
     var tw = title.offsetWidth || 1;
     title.style.fontSize = Math.max(20, Math.min(100 * (w * 0.9) / tw, h * 0.35)) + 'px';
     $('alert-sub').style.fontSize = Math.max(14, Math.min(w * 0.05, h * 0.08)) + 'px';
+    if (alertShown && alertShown.image) {
+      var side = Math.min(w * 0.3, h * 0.32), img = $('alert-img');
+      img.style.width = img.style.height = side + 'px';
+      title.style.fontSize = Math.min(parseFloat(title.style.fontSize), h * 0.2) + 'px';
+      $('alert-sub').style.fontSize = Math.max(12, Math.min(w * 0.032, h * 0.05)) + 'px';
+    }
   }
   function dismissCurrentAlert() {
     var a = alertShown; if (!a) return;

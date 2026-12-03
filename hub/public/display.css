@@ -407,3 +407,9 @@ body.redalert #redalert{ display: block; }
 .mwx-cond:empty, .mwx-hilo:empty{ display: none; }
 .mwx-hilo{ font-size: 1.1em; margin-top: 0.3em; letter-spacing: 0.05em; }
 .mwx-hilo .hi{ color: #ff9a6b; font-weight: 700; } .mwx-hilo .lo{ color: #7cc4ff; font-weight: 700; }
+
+/* a picture in an alert (a streamer's profile picture when they go live) */
+#alert-img{ position: relative; display: none; border-radius: 50%; margin-bottom: 3%; border: 4px solid #a970ff; box-shadow: 0 0 40px rgba(169,112,255,0.8); }
+#alert.has-img #alert-img{ display: block; }
+#alert.has-img.flash #alert-title{ -webkit-animation: none; animation: none; }
+#alert.has-img #alert-sub{ white-space: normal; max-width: 92%; letter-spacing: 0.2em; line-height: 1.35; }

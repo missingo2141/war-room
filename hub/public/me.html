@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>War Room — Me</title>
+<style>
+  @font-face{ font-family: digital; src: url(/digital.ttf); }
+  :root{ --bg:#0b0e13; --card:#121821; --line:#232a35; --text:#e6edf5; --muted:#8a96a8; --red:#ff3b30; --green:#3dff8a; --purple:#a970ff; --amber:#ffb000; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, "Helvetica Neue", Segoe UI, Arial, sans-serif; padding-bottom:40px; }
+  header{ position:sticky; top:0; z-index:5; background:rgba(11,14,19,0.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:10px; padding:12px 16px; padding-top:max(12px, env(safe-area-inset-top)); }
+  header h1{ font:24px digital, monospace; color:var(--red); text-shadow:0 0 10px rgba(255,59,48,0.6); margin:0; letter-spacing:.06em; }
+  .grow{ flex:1; } .muted{ color:var(--muted); } .row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  main{ max-width:760px; margin:0 auto; padding:14px; }
+  section{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; }
+  section h2{ margin:0 0 10px; font-size:13px; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  button{ background:#1a2230; color:var(--text); border:1px solid #2c3646; border-radius:10px; padding:9px 13px; font:inherit; cursor:pointer; }
+  button.small{ padding:6px 10px; font-size:13px; }
+  button.primary{ background:#7a2b2b; border-color:#c0443b; }
+  button.go{ background:#173a27; border-color:#2e8a55; }
+  button.twitch{ background:#3a2766; border-color:#7c56d6; }
+  button:disabled{ opacity:.45; }
+  input, select{ background:#0b1017; color:var(--text); border:1px solid #2c3646; border-radius:10px; padding:9px 11px; font:inherit; min-width:0; }
+  .chan{ display:flex; gap:12px; padding:10px 0; border-top:1px solid var(--line); align-items:flex-start; }
+  .chan:first-child{ border-top:none; }
+  .av{ width:52px; height:52px; border-radius:50%; flex:0 0 52px; background:#222 center/cover; border:2px solid #333; display:flex; align-items:center; justify-content:center; font-weight:700; color:#999; }
+  .chan.live .av{ border-color:var(--purple); box-shadow:0 0 12px rgba(169,112,255,.6); }
+  .live-pill{ background:#e91916; color:#fff; font-size:11px; font-weight:800; letter-spacing:.08em; padding:2px 7px; border-radius:5px; }
+  .off-pill{ color:var(--muted); font-size:12px; }
+  .star{ font-size:22px; background:none; border:none; padding:4px; filter:grayscale(1) opacity(.45); }
+  .star.on{ filter:none; }
+  .title{ font-size:13px; color:#c8d2e0; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .more{ margin-top:8px; padding:10px; background:#0d131b; border-radius:10px; display:none; }
+  .chan.open .more{ display:block; }
+  .chips label{ display:inline-flex; align-items:center; gap:6px; background:#0d131b; border:1px solid var(--line); border-radius:20px; padding:6px 11px; margin:3px; }
+  .people{ display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px; }
+  .person{ padding:18px 10px; font-size:17px; font-weight:700; border-radius:14px; }
+  .pad{ display:grid; grid-template-columns:repeat(3, 72px); gap:10px; justify-content:center; margin:14px 0; }
+  .pad button{ height:62px; font-size:24px; border-radius:50%; }
+  .dots{ text-align:center; font-size:30px; letter-spacing:.4em; min-height:40px; }
+  #toast{ position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1d2a1f; border:1px solid #2e8a55; padding:10px 16px; border-radius:10px; display:none; z-index:20; max-width:90%; }
+  dialog{ background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:14px; max-width:520px; width:92%; }
+  dialog::backdrop{ background:rgba(0,0,0,.6); }
+  .err{ color:#ff7b7b; }
+</style>
+</head>
+<body>
+<header><h1>WAR ROOM</h1><span class="grow muted" id="who"></span><span id="hdr-btns"></span></header>
+<main id="app"><p class="muted">Loading…</p></main>
+<div id="toast"></div>
+<dialog id="dlg"></dialog>
+<script src="/events.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toast = (t, bad) => { const el = $('#toast'); el.textContent = t; el.style.borderColor = bad ? '#c0443b' : '#2e8a55'; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2600); };
+async function api(method, url, body, raw){
+  const r = await fetch(url, { method, credentials: 'same-origin', headers: raw ? {} : { 'Content-Type': 'application/json' }, body: raw || (body ? JSON.stringify(body) : undefined) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || ('Error ' + r.status)); e.status = r.status; throw e; }
+  return j;
+}
+let ME = null, openRows = new Set(), refreshT = null;
+const SOUND_NAMES = { chime: 'Chime', beep: 'Beep', bell: 'Bell', siren: 'Siren', klaxon: 'Klaxon', pips: 'Pips', arcade: 'Arcade', whoop: 'Whoop' };
+const soundLabel = s => s.startsWith('file:') ? '🎵 ' + s.slice(5).replace(/\.\w+$/, '') : (SOUND_NAMES[s] || s);
+const uptime = ms => { const m = Math.max(0, Math.floor((Date.now() - ms) / 60000)); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; };
+const viewers = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K' : String(n);
+
+// ---------- Sign in ----------
+async function showSignIn(){
+  $('#who').textContent = ''; $('#hdr-btns').innerHTML = '';
+  const { people } = await api('GET', '/api/public/people');
+  $('#app').innerHTML = `<section><h2>Who are you?</h2>${people.length ? `<div class="people">${people.map(p => `<button class="person" onclick="askPin('${esc(p.id)}','${esc(p.name)}')">${esc(p.name)}</button>`).join('')}</div>`
+    : '<p class="muted">Nobody has been added yet. The admin adds people on the admin page under <b>People</b>.</p>'}</section>`;
+}
+let PIN = '', PIN_FOR = null;
+function askPin(id, name){
+  PIN = ''; PIN_FOR = id;
+  $('#app').innerHTML = `<section style="text-align:center"><h2 style="justify-content:center">Hi ${esc(name)} — your PIN</h2>
+    <div class="dots" id="dots"></div><div class="err" id="pin-err"></div>
+    <div class="pad">${[1,2,3,4,5,6,7,8,9].map(n => `<button onclick="pinKey('${n}')">${n}</button>`).join('')}<button onclick="showSignIn()" style="font-size:14px">Back</button><button onclick="pinKey('0')">0</button><button onclick="pinKey('del')" style="font-size:18px">⌫</button></div>
+    <button class="primary" onclick="signIn()" style="width:200px">Sign in</button></section>`;
+}
+function pinKey(k){ if (k === 'del') PIN = PIN.slice(0, -1); else if (PIN.length < 8) PIN += k; $('#dots').textContent = '•'.repeat(PIN.length); $('#pin-err').textContent = ''; }
+document.addEventListener('keydown', e => { if (!$('#dots')) return; if (/^\d$/.test(e.key)) pinKey(e.key); else if (e.key === 'Backspace') pinKey('del'); else if (e.key === 'Enter') signIn(); });
+async function signIn(){
+  try { await api('POST', '/api/public/login', { id: PIN_FOR, pin: PIN }); await load(); }
+  catch (e) { PIN = ''; $('#dots').textContent = ''; $('#pin-err').textContent = e.message; }
+}
+async function signOut(){ await api('POST', '/api/public/logout'); ME = null; clearTimeout(refreshT); showSignIn(); }
+
+// ---------- My page ----------
+async function load(quiet){
+  try { ME = await api('GET', '/api/me'); }
+  catch (e) { if (e.status === 401) return showSignIn(); if (!quiet) toast(e.message, true); return; }
+  render();
+  clearTimeout(refreshT); refreshT = setTimeout(() => load(true), 30000);
+}
+async function saveSettings(patch, msg){
+  try { ME = Object.assign(ME, await api('PUT', '/api/me/settings', patch)); if (msg) toast(msg); setTimeout(() => load(true), 1500); render(); }
+  catch (e) { toast(e.message, true); }
+}
+function render(){
+  const u = ME.user;
+  $('#who').innerHTML = esc(u.name) + (u.admin ? ' <span class="muted">· admin</span>' : '');
+  $('#hdr-btns').innerHTML = `<button class="small" onclick="pinDialog()">PIN</button> <button class="small" onclick="signOut()">Sign out</button>`;
+  const st = ME.status, chans = u.twitch.slice().sort((a, b) => (st[b.login] && st[b.login].live) - (st[a.login] && st[a.login].live) ||
+    ((st[b.login] || {}).viewers || 0) - ((st[a.login] || {}).viewers || 0) || a.login.localeCompare(b.login));
+  const liveN = chans.filter(c => st[c.login] && st[c.login].live).length;
+  const screens = ME.displays, mine = screens.filter(d => d.mine);
+  $('#app').innerHTML = `
+  <section><h2>📺 Twitch <span class="grow"></span><span class="muted" style="letter-spacing:0;text-transform:none">${liveN} of ${chans.length} live</span></h2>
+    ${!ME.twitchReady ? '<p class="err">The admin needs to add the Twitch app keys (admin page → Settings → Twitch) before channels can be checked.</p>' : ME.twitchError ? `<p class="err">Twitch: ${esc(ME.twitchError)}</p>` : ''}
+    <div class="row"><input id="add-chan" class="grow" placeholder="Add a channel (name or twitch.tv link)" onkeydown="if(event.key==='Enter')addChan()"><button class="go" onclick="addChan()">Add</button></div>
+    <p class="muted" style="margin:8px 0 0">Tap ⭐ for a full-screen alert on the wall when they go live. Tap a channel for its sound and more.</p>
+    <div style="margin-top:6px">${chans.map(c => chanRow(c, st[c.login] || {})).join('') || '<p class="muted">No channels yet.</p>'}</div>
+  </section>
+  <section><h2>🔔 Where my alerts show</h2>
+    <div class="chips">${screens.map(d => `<label><input type="checkbox" class="al-scr" value="${esc(d.id)}" ${u.alertScreens.includes(d.id) ? 'checked' : ''} onchange="saveAlertScreens()"> ${esc(d.name)}${d.online ? '' : ' <span class="muted">(off)</span>'}</label>`).join('')}</div>
+    <p class="muted" style="margin:6px 0 0">${u.alertScreens.length ? '' : 'None ticked = every screen.'}</p>
+    <div class="row" style="margin-top:8px"><button class="small" onclick="testAlert('')">Send me a test alert</button>
+      <label class="small"><button class="small" onclick="$('#snd-file').click()">⬆ Upload a sound</button></label><input type="file" id="snd-file" accept=".mp3,.wav,.m4a,audio/*" style="display:none" onchange="uploadSound(this)"></div>
+  </section>
+  <section><h2>📣 Put something on the wall</h2>
+    <div class="row"><button onclick="pushDialog('countdown')">⏱ Countdown to an event</button><button onclick="pushDialog('alert')">⚠ Send an alert</button></div>
+    ${screens.some(d => d.cast) ? `<div class="row" style="margin-top:8px"><span class="muted">Showing something pushed:</span>${screens.filter(d => d.cast).map(d => `<button class="small" onclick="stopScreen('${esc(d.id)}')">■ Stop on ${esc(d.name)}</button>`).join('')}</div>` : ''}
+  </section>
+  ${mine.length ? `<section><h2>🖥 My screens</h2>${mine.map(d => `<div class="row" style="margin:6px 0"><b style="min-width:90px">${esc(d.name)}</b>
+      <select class="grow" onchange="setLayout('${esc(d.id)}', this.value)">${d.rotating ? '<option>(rotating)</option>' : ''}${ME.layouts.map(l => `<option value="${esc(l.id)}" ${!d.rotating && l.id === d.layoutId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>`).join('')}</section>` : ''}`;
+}
+function chanRow(c, s){
+  const open = openRows.has(c.login);
+  return `<div class="chan ${s.live ? 'live' : ''} ${open ? 'open' : ''}">
+    <div class="av" style="${s.avatar ? `background-image:url(${esc(s.avatar)})` : ''}">${s.avatar ? '' : esc(c.login[0].toUpperCase())}</div>
+    <div class="grow" style="min-width:0" onclick="toggleRow('${esc(c.login)}')">
+      <div class="row"><b>${esc(s.name || c.login)}</b>${s.live ? `<span class="live-pill">LIVE</span><span class="muted" style="font-size:13px">👁 ${viewers(s.viewers)} · ${uptime(s.startedAt)}</span>` : `<span class="off-pill">${s.missing ? 'no such channel' : 'offline'}</span>`}</div>
+      ${s.live ? `<div class="muted" style="font-size:13px">${esc(s.game || '')}</div><div class="title">${esc(s.title || '')}</div>` : ''}
+      <div class="more" onclick="event.stopPropagation()">
+        <div class="row"><label class="muted">Sound</label><select onchange="setChan('${esc(c.login)}',{sound:this.value})">${ME.sounds.map(x => `<option value="${esc(x)}" ${x === c.sound ? 'selected' : ''}>${esc(soundLabel(x))}</option>`).join('')}</select>
+          <label class="muted">for</label><select onchange="setChan('${esc(c.login)}',{seconds:+this.value})">${[[30,'30 s'],[60,'1 min'],[120,'2 min'],[300,'5 min'],[900,'15 min']].map(([v,n]) => `<option value="${v}" ${v === c.seconds ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="row" style="margin-top:8px"><button class="small" onclick="testAlert('${esc(c.login)}')">Test alert</button>
+          ${s.live ? `<button class="small twitch" onclick="pushDialog('stream','${esc(c.login)}')">▶ Watch on the wall…</button>` : ''}
+          <a class="small" href="https://twitch.tv/${esc(c.login)}" target="_blank" rel="noopener" style="color:#b9a3ff">Open on Twitch</a><span class="grow"></span>
+          <button class="small" onclick="removeChan('${esc(c.login)}')">Remove</button></div>
+      </div>
+    </div>
+    <button class="star ${c.star ? 'on' : ''}" title="Full-screen alert when they go live" onclick="setChan('${esc(c.login)}',{star:${!c.star}},'${c.star ? 'No more alerts for ' : 'Alerts on for '}${esc(s.name || c.login)}')">⭐</button>
+  </div>`;
+}
+function toggleRow(login){ openRows.has(login) ? openRows.delete(login) : openRows.add(login); render(); }
+function addChan(){
+  const v = $('#add-chan').value.trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '');
+  if (v.length < 2) return toast('Type a Twitch channel name', true);
+  if (ME.user.twitch.some(c => c.login === v)) return toast('Already on your list');
+  saveSettings({ twitch: ME.user.twitch.concat([{ login: v, star: true, sound: 'chime', seconds: 60 }]) }, 'Added ' + v + ' — alerts on');
+}
+function setChan(login, patch, msg){ saveSettings({ twitch: ME.user.twitch.map(c => c.login === login ? Object.assign({}, c, patch) : c) }, msg); }
+function removeChan(login){ if (confirm('Remove ' + login + '?')) saveSettings({ twitch: ME.user.twitch.filter(c => c.login !== login) }, 'Removed'); }
+function saveAlertScreens(){ saveSettings({ alertScreens: [...document.querySelectorAll('.al-scr:checked')].map(x => x.value) }, 'Saved'); }
+async function testAlert(login){ try { await api('POST', '/api/me/test', { login }); toast('Test alert sent'); } catch (e) { toast(e.message, true); } }
+async function uploadSound(inp){
+  const f = inp.files[0]; if (!f) return;
+  if (f.size > 4e6) return toast('Sounds must be under 4 MB', true);
+  try { const r = await api('POST', '/api/me/sound?name=' + encodeURIComponent(f.name), null, f); toast('Added ' + f.name + ' — pick it for a channel'); ME.sounds.push(r.sound); render(); }
+  catch (e) { toast(e.message, true); }
+  inp.value = '';
+}
+async function setLayout(id, layoutId){ try { await api('POST', '/api/me/screen/' + encodeURIComponent(id), { layoutId }); toast('Changed'); load(true); } catch (e) { toast(e.message, true); } }
+async function stopScreen(id){ try { await api('POST', '/api/me/screen/' + encodeURIComponent(id), { stop: true }); toast('Stopped'); load(true); } catch (e) { toast(e.message, true); } }
+
+// ---------- Push to screens ----------
+let PUSH = null;
+function screenPicker(){ return `<div class="chips">${ME.displays.map(d => `<label><input type="checkbox" class="push-scr" value="${esc(d.id)}"> ${esc(d.name)}</label>`).join('')}</div>`; }
+function pushDialog(type, login){
+  PUSH = { type, login, text: '' };
+  const d = $('#dlg');
+  d.innerHTML = type === 'countdown' ? `<h3 style="margin-top:0">⏱ Countdown to an event</h3>
+      <input id="pu-text" style="width:100%" placeholder="e.g. Fortnite event 12/5/26 @ 1:20pm ET" oninput="pushPreview()"><div id="pu-prev" style="margin:10px 0" class="muted"></div>`
+    : type === 'alert' ? `<h3 style="margin-top:0">⚠ Send an alert</h3>
+      <input id="pu-title" style="width:100%" placeholder="Big text, e.g. DINNER" maxlength="40"><input id="pu-sub" style="width:100%;margin-top:8px" placeholder="Smaller line (optional)" maxlength="80">
+      <div class="row" style="margin-top:8px"><select id="pu-sound">${ME.sounds.map(x => `<option value="${esc(x)}">${esc(soundLabel(x))}</option>`).join('')}</select>
+      <select id="pu-secs"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="300">5 min</option></select></div>`
+    : `<h3 style="margin-top:0">▶ Watch ${esc(login)} on the wall</h3><p class="muted">Plays muted. Twitch only plays on screens using the hub's https:// address.</p>`;
+  d.innerHTML += `<p class="muted" style="margin-bottom:4px">On which screens?</p>${screenPicker()}
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="pushGo()">Send</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  d.showModal();
+}
+function pushPreview(){
+  const t = $('#pu-text').value, p = PUSH.parsed = t.trim() ? parseEvent(t, false, ME.timezone) : null, box = $('#pu-prev');
+  if (!p) return box.textContent = '';
+  if (p.error) return box.innerHTML = `<span class="err">${esc(p.error)}</span>`;
+  box.innerHTML = `<b style="color:var(--text)">${esc(p.label)}</b><br>${esc(fmtIn(p.ms, p.tz))}` + (p.tz !== ME.timezone ? `<br><span style="color:var(--green)">= ${esc(fmtIn(p.ms, ME.timezone))} here</span>` : '') + `<br>${esc(untilText(p.ms))}`;
+}
+async function pushGo(){
+  const displays = [...document.querySelectorAll('.push-scr:checked')].map(x => x.value);
+  let body;
+  if (PUSH.type === 'countdown') {
+    const p = PUSH.parsed; if (!p || p.error) return toast('Type the event and its date first', true);
+    body = { type: 'countdown', displays, panel: { label: p.label, target: p.target, tz: p.tz, format: 'auto', color: 'red', flash: true, sound: 'klaxon', showLocal: true, labelSize: 'large', labelColor: 'white' } };
+  } else if (PUSH.type === 'alert') {
+    if (!$('#pu-title').value.trim()) return toast('Type something to show', true);
+    body = { type: 'alert', displays, title: $('#pu-title').value, sub: $('#pu-sub').value, sound: $('#pu-sound').value, seconds: +$('#pu-secs').value, color: 'amber' };
+  } else body = { type: 'stream', displays, channel: PUSH.login };
+  if (PUSH.type !== 'alert' && !displays.length) return toast('Pick at least one screen', true);
+  try { await api('POST', '/api/me/push', body); toast('On the wall'); $('#dlg').close(); load(true); } catch (e) { toast(e.message, true); }
+}
+function pinDialog(){
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Change your PIN</h3><div class="row"><input id="pin-old" type="password" inputmode="numeric" placeholder="Current PIN"><input id="pin-new" type="password" inputmode="numeric" placeholder="New PIN (4–8 digits)"></div>
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="changePin()">Change</button><button onclick="$('#dlg').close()">Cancel</button></div>`;
+  d.showModal();
+}
+async function changePin(){ try { await api('POST', '/api/me/pin', { old: $('#pin-old').value, pin: $('#pin-new').value }); toast('PIN changed'); $('#dlg').close(); } catch (e) { toast(e.message, true); } }
+load();
+</script>
+</body>
