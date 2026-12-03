@@ -142,7 +142,7 @@
   <h1>WAR ROOM</h1><span class="ver" id="hdr-ver" title="Hub version (see CHANGELOG.md)"></span>
   <nav>
     <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
-    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#streams">Streams</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#streams">Streams</a><a href="#people">People</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
   </nav>
   <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
@@ -221,6 +221,15 @@
       <div class="row" style="margin-top:10px"><input id="v-q" class="grow" placeholder="Search videos" oninput="renderVideos()"></div>
       <div id="v-list" style="margin-top:6px;max-height:420px;overflow:auto"></div>
     </div>
+  </section>
+
+  <section id="people">
+    <h2>People <span class="spacer"></span><a class="small" href="/me" target="_blank" style="color:#9fb3c8">Open the people page ↗</a></h2>
+    <p class="muted" id="people-twitch"></p>
+    <div id="people-list" class="list"></div>
+    <div class="row" style="margin-top:10px"><input id="pp-name" placeholder="Name" style="width:160px"><input id="pp-pin" placeholder="PIN (4–8 digits)" inputmode="numeric" style="width:150px">
+      <label class="row muted"><input type="checkbox" id="pp-admin"> admin</label><button class="primary" onclick="addPerson()">+ Add person</button></div>
+    <p class="muted">Everyone signs in at <b>/me</b> on the hub's address (e.g. on their phone) with their name and PIN. There they keep their own Twitch list and alerts, and can put countdowns, alerts and streams onto any screen. Tick <b>Runs</b> to let someone change what a screen shows. <b>Admin</b> gives them this whole page.</p>
   </section>
 
   <section id="streams">
@@ -323,7 +332,11 @@
         <span class="muted">Displays marked "ignore schedule" are left alone. The home timezone is used for alarms, schedules and panels with no timezone set.</span></div>
     </div>
     <div class="card" style="max-width:760px;margin-top:12px">
-      <h3 style="margin-top:0">Live data keys</h3>
+      <h3 style="margin-top:0">Twitch</h3>
+      <div class="row"><label class="f grow">Client ID<input id="set-twid" autocomplete="off"></label><label class="f grow">Client Secret<input id="set-twsec" autocomplete="off" placeholder="paste the secret"></label>
+        <button class="primary" onclick="saveTwitchKeys()">Save</button></div>
+      <p class="muted">Free, used to check who's live: sign in at <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a> → <b>Register Your Application</b> (any name, OAuth Redirect URL <code>http://localhost</code>, category <i>Other</i>, client type <i>Confidential</i>) → <b>Manage</b> → copy the Client ID, press <b>New Secret</b> and copy that.</p>
+      <h3>Live data keys</h3>
       <div class="row"><label class="f grow">Transport for NSW API key (for the Sydney Trains map)<input id="set-tfnsw" placeholder="paste your key" autocomplete="off"></label>
         <button class="primary" onclick="saveTfnsw()">Save key</button></div>
       <p class="muted">Free: create an account at <a href="https://opendata.transport.nsw.gov.au" target="_blank" rel="noopener">opendata.transport.nsw.gov.au</a>, then click your profile icon → <b>API Tokens</b> → create a token, and paste it here. The flight radar needs no key.</p>
@@ -353,6 +366,7 @@
 <div class="toast" id="toast"></div>
 <datalist id="tz-list"></datalist>
 
+<script src="/events.js"></script>
 <script>
 let S = null;
 let offset = 0;
@@ -360,7 +374,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLORS = ['red','green','amber','blue','white','orange','purple'];
 const SWATCH = {red:'#ff3b30',green:'#3dff8a',amber:'#ffb000',blue:'#4fc3ff',white:'#e6edf5',orange:'#ff9d2e',purple:'#b48cff'};
-const SOUNDS = ['none','chime','beep','bell','siren','klaxon','pips','arcade','whoop'];
+const SOUNDS_BUILTIN = ['none','chime','beep','bell','siren','klaxon','pips','arcade','whoop'];
+let SOUNDS = SOUNDS_BUILTIN.slice();
 const DAYN = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const ZONES = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['Australia/Sydney','Europe/London','America/New_York','America/Los_Angeles','Asia/Tokyo','UTC']).concat(['UTC','EPOCH']);
 $('#tz-list').innerHTML = ZONES.map(z => `<option value="${z}">`).join('');
@@ -388,9 +403,10 @@ async function act(method, url, body, msg){ await api(method, url, body); if (ms
 let lastStructure = '';
 async function load(force){
   S = await api('GET', 'state');
+  SOUNDS = SOUNDS_BUILTIN.concat((S.soundFiles || []).map(f => 'file:' + f));
   offset = S.serverNow - Date.now();
   const structure = JSON.stringify([S.displays.map(d => ({...d, lastSeen:0, shuffle:{...d.shuffle, index:0, at:0}})), S.layouts, S.timers.map(t=>[t.id,t.name,t.mode,t.duration,t.color,t.sound]),
-    S.scenes, S.settings, S.alarms, S.lists, S.wall, S.streams, (S.demo || {}).active, S.redAlert, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
+    S.scenes, S.settings, S.alarms, S.lists, S.wall, S.streams, S.users, S.twitchInfo, (S.demo || {}).active, S.redAlert, {...S.screensaver, startedAt:0, endAt:0, lastEnd:0}]);
   if (force || structure !== lastStructure){ lastStructure = structure; renderAll(); }
   else renderStatus();
 }
@@ -865,7 +881,7 @@ const F = {
   tz: (i, v, label='Timezone', blank=false) => `<label class="f grow">${label}<span class="row" style="flex-wrap:nowrap"><input class="grow" data-k="tz" data-i="${i}" list="tz-list" value="${esc(v)}" ${blank?'placeholder="home timezone"':''}>
     <button class="small" title="Search by city or country" onclick="findZone(${i})">🔍</button></span></label>`,
   color: (i, v) => `<label class="f">Colour<select data-k="color" data-i="${i}">${COLORS.map(c=>`<option ${c===v?'selected':''}>${c}</option>`).join('')}</select></label>`,
-  sound: (i, k, label, v) => `<label class="f">${label}<select data-k="${k}" data-i="${i}">${SOUNDS.map(s=>`<option ${s===v?'selected':''}>${s}</option>`).join('')}</select></label>`,
+  sound: (i, k, label, v) => `<label class="f">${label}<select data-k="${k}" data-i="${i}">${SOUNDS.map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s.startsWith('file:') ? '🎵 ' + s.slice(5) : s)}</option>`).join('')}</select></label>`,
   check: (i, k, label, v) => `<label class="row muted"><input type="checkbox" data-k="${k}" data-i="${i}" ${v?'checked':''}> ${label}</label>`,
   select: (i, k, label, v, opts) => `<label class="f">${label}<select data-k="${k}" data-i="${i}">${opts.map(([val,t])=>`<option value="${esc(val)}" ${val===v?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`,
   dt: (i, k, label, v) => `<label class="f">${label}<input type="datetime-local" data-k="${k}" data-i="${i}" value="${esc(v)}"></label>`
@@ -1225,6 +1241,7 @@ function renderSettings(){
   $('#set-tz').value = s.timezone;
   $('#set-refresh').checked = !!s.dailyRefresh;
   $('#set-tfnsw').value = s.tfnswKey || '';
+  $('#set-twid').value = s.twitchClientId || ''; $('#set-twsec').value = s.twitchSecret || '';
 }
 const saveTfnsw = () => act('PUT', 'settings', { tfnswKey: $('#set-tfnsw').value }, $('#set-tfnsw').value ? 'Key saved' : 'Key removed');
 function saveSettings(){
@@ -1665,84 +1682,6 @@ function demoPoll(){
 
 // ---------------- Event countdown: type it the way you'd say it ----------------
 // e.g. "Fortnite event 12/5/26 @ 1:20pm ET", "Launch 5 Dec 9am PT", "Match tomorrow 20:00 CET"
-const TZ_WORDS = {
-  et: 'America/New_York', est: 'America/New_York', edt: 'America/New_York', eastern: 'America/New_York',
-  ct: 'America/Chicago', cst: 'America/Chicago', cdt: 'America/Chicago', central: 'America/Chicago',
-  mt: 'America/Denver', mst: 'America/Denver', mdt: 'America/Denver', mountain: 'America/Denver',
-  pt: 'America/Los_Angeles', pst: 'America/Los_Angeles', pdt: 'America/Los_Angeles', pacific: 'America/Los_Angeles',
-  akt: 'America/Anchorage', hst: 'Pacific/Honolulu', utc: 'UTC', gmt: 'UTC', z: 'UTC', bst: 'Europe/London', uk: 'Europe/London',
-  cet: 'Europe/Paris', cest: 'Europe/Paris', eet: 'Europe/Athens', ist: 'Asia/Kolkata', sgt: 'Asia/Singapore', hkt: 'Asia/Hong_Kong',
-  jst: 'Asia/Tokyo', kst: 'Asia/Seoul', aest: 'Australia/Sydney', aedt: 'Australia/Sydney', aet: 'Australia/Sydney',
-  acst: 'Australia/Adelaide', acdt: 'Australia/Adelaide', awst: 'Australia/Perth', nzst: 'Pacific/Auckland', nzdt: 'Pacific/Auckland', nzt: 'Pacific/Auckland',
-  brt: 'America/Sao_Paulo'
-};
-const US_ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu'];
-const MON = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
-const WDAY = ['sun','mon','tue','wed','thu','fri','sat'];
-function tzOffsetMs(tz, ms){
-  const p = {}; for (const x of new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(ms))) p[x.type] = +x.value;
-  return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
-}
-function wallToMs(y, mo, d, h, mi, tz){ // a wall-clock time in a timezone -> a moment
-  let ms = Date.UTC(y, mo, d, h, mi); ms -= tzOffsetMs(tz, ms); ms = Date.UTC(y, mo, d, h, mi) - tzOffsetMs(tz, ms); return ms;
-}
-function nowIn(tz){ const o = tzOffsetMs(tz, Date.now()); const d = new Date(Date.now() + o); return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), wd: d.getUTCDay() }; }
-function parseEvent(text, swap){
-  let t = ' ' + String(text || '') + ' ', tz = '', h = null, mi = 0, y = null, mo = null, d = null, ambiguous = false;
-  const cut = re => { const m = t.match(re); if (m) t = t.replace(m[0], ' '); return m; };
-  // timezone: IANA name, abbreviation, or Eastern/Pacific…
-  let m = cut(/\b([A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?)\b/);
-  if (m) tz = m[1];
-  else {
-    m = cut(/\b(eastern|central|mountain|pacific)(\s+(standard|daylight))?(\s+time)?\b/i) || cut(/\b(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|akt|hst|utc|gmt|bst|uk|cet|cest|eet|ist|sgt|hkt|jst|kst|aest|aedt|aet|acst|acdt|awst|nzst|nzdt|nzt|brt|z)\b/i);
-    if (m) tz = TZ_WORDS[m[1].toLowerCase()];
-  }
-  const local = S.settings.timezone;
-  if (!tz) tz = local;
-  // time: 1:20pm, 1pm, 13:20, noon, midnight
-  if ((m = cut(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/i))) { h = (+m[1] % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0); mi = +(m[2] || 0); }
-  else if ((m = cut(/\b([01]?\d|2[0-3])[:h.]([0-5]\d)\b(?![\/.-]\d)/))) { h = +m[1]; mi = +m[2]; }
-  else if ((m = cut(/\bnoon\b/i))) h = 12;
-  else if ((m = cut(/\bmidnight\b/i))) h = 0;
-  // date
-  const today = nowIn(local); // "tomorrow", "Friday": counted from your day
-  if ((m = cut(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/))) { y = +m[1]; mo = +m[2] - 1; d = +m[3]; }
-  else if ((m = cut(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\b/))) {
-    let a = +m[1], b = +m[2];
-    const usFirst = US_ZONES.includes(tz); // Americans write month first
-    let monthFirst = a > 12 ? false : b > 12 ? true : usFirst;
-    ambiguous = a <= 12 && b <= 12 && a !== b;
-    if (ambiguous && swap) monthFirst = !monthFirst;
-    if (monthFirst) { mo = a - 1; d = b; } else { d = a; mo = b - 1; }
-    if (m[3]) y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
-  }
-  else if ((m = cut(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(' + MON.join('|') + ')[a-z]*\\.?(?:,?\\s+(\\d{4}))?\\b', 'i')))) { d = +m[1]; mo = MON.indexOf(m[2].toLowerCase().slice(0, 3)); if (m[3]) y = +m[3]; }
-  else if ((m = cut(new RegExp('\\b(' + MON.join('|') + ')[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b', 'i')))) { mo = MON.indexOf(m[1].toLowerCase().slice(0, 3)); d = +m[2]; if (m[3]) y = +m[3]; }
-  else if ((m = cut(/\btoday\b/i))) { y = today.y; mo = today.mo; d = today.d; }
-  else if ((m = cut(/\btomorrow\b/i))) { const x = new Date(Date.UTC(today.y, today.mo, today.d + 1)); y = x.getUTCFullYear(); mo = x.getUTCMonth(); d = x.getUTCDate(); }
-  else if ((m = cut(new RegExp('\\b(next\\s+)?(' + WDAY.join('|') + ')[a-z]*\\b', 'i')))) {
-    let add = (WDAY.indexOf(m[2].toLowerCase().slice(0, 3)) - today.wd + 7) % 7; if (add === 0 || m[1]) add += add === 0 ? 7 : 0;
-    const x = new Date(Date.UTC(today.y, today.mo, today.d + add)); y = x.getUTCFullYear(); mo = x.getUTCMonth(); d = x.getUTCDate();
-  }
-  if (mo == null || !(d >= 1 && d <= 31) || !(mo >= 0 && mo <= 11)) return { error: 'No date found — try something like 12/5/26, 5 Dec or tomorrow.' };
-  if (h == null) h = 0;
-  if (y == null) { y = today.y; if (wallToMs(y, mo, d, h, mi, tz) < Date.now()) y++; } // no year: the next one coming up
-  const label = t.replace(/[@,]|\b(at|on|@)\b/gi, ' ').replace(/\s+/g, ' ').trim() || 'Countdown';
-  const ms = wallToMs(y, mo, d, h, mi, tz);
-  return { label, tz, ms, ambiguous, target: `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}` };
-}
-function fmtIn(ms, tz){
-  const base = new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
-  let zone = (new Intl.DateTimeFormat('en-AU', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find(x => x.type === 'timeZoneName') || {}).value || '';
-  if (/^GMT[+-]/.test(zone)) { const us = (new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms)).find(x => x.type === 'timeZoneName') || {}).value; if (us && !/^GMT[+-]/.test(us)) zone = us; }
-  return base + ' ' + zone;
-}
-const zoneName = tz => tz === 'UTC' ? 'UTC' : tz.split('/').pop().replace(/_/g, ' ');
-function untilText(ms){
-  let s = Math.round((ms - Date.now()) / 1000); if (s <= 0) return 'that time has already passed';
-  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return 'in ' + [d ? d + (d === 1 ? ' day' : ' days') : '', h ? h + (h === 1 ? ' hour' : ' hours') : '', !d && m ? m + ' min' : ''].filter(Boolean).join(' ');
-}
 let EV = null;
 function eventDialog(){
   EV = { text: '', swap: false, parsed: null, displays: [], format: 'auto', color: 'red', flash: true, sound: 'klaxon' };
@@ -1792,6 +1731,36 @@ async function eventGo(how){
   }
   $('#dlg').close();
 }
+
+// ---------------- People (each has their own page at /me, signed in with a PIN) ----------------
+function renderPeople(){
+  const T = S.twitchInfo || {};
+  $('#people-twitch').innerHTML = !T.ready ? '⚠ Add the Twitch app keys in Settings → Twitch so people\'s channels can be checked.'
+    : T.error ? '⚠ Twitch: ' + esc(T.error) : `Twitch: watching ${T.channels} channel${T.channels === 1 ? '' : 's'}, ${T.live} live right now.`;
+  $('#people-list').innerHTML = S.users.length ? S.users.map(u => `
+    <div class="item" style="flex-wrap:wrap">
+      <strong style="min-width:110px">${esc(u.name)}</strong>${u.admin ? '<span class="pill">admin</span>' : ''}
+      <span class="muted">${u.channels} Twitch channel${u.channels === 1 ? '' : 's'}</span><span class="grow"></span>
+      <span class="muted">Runs:</span>${S.displays.map(d => `<label class="row muted" title="They can change what this screen shows"><input type="checkbox" ${u.screens.includes(d.id) ? 'checked' : ''}
+        onchange="personScreens('${esc(u.id)}')" data-p="${esc(u.id)}" value="${esc(d.id)}"> ${esc(d.name || d.id)}</label>`).join('')}
+      <label class="row muted"><input type="checkbox" ${u.admin ? 'checked' : ''} onchange="act('PUT','users/${esc(u.id)}',{admin:this.checked},'Saved')"> admin</label>
+      <button class="small" onclick="resetPin('${esc(u.id)}','${esc(u.name)}')">New PIN</button>
+      <button class="small danger" onclick="if(confirm('Remove ${esc(u.name)}? Their channel list goes too.'))act('DELETE','users/${esc(u.id)}',null,'Removed')">✕</button>
+    </div>`).join('') : '<p class="muted">Nobody yet. Add people below; each signs in on their phone at <b>/me</b> with their name and PIN.</p>';
+}
+function personScreens(id){ act('PUT', 'users/' + id, { screens: [...document.querySelectorAll(`[data-p="${CSS.escape(id)}"]:checked`)].map(x => x.value) }, 'Saved'); }
+async function addPerson(){
+  const name = $('#pp-name').value.trim(), pin = $('#pp-pin').value.trim();
+  if (!name) return toast('Give them a name');
+  if (!/^\d{4,8}$/.test(pin)) return toast('A PIN is 4 to 8 digits');
+  try { await api('POST', 'users', { name, pin, admin: $('#pp-admin').checked }); $('#pp-name').value = ''; $('#pp-pin').value = ''; $('#pp-admin').checked = false; toast(name + ' added'); await load(true); }
+  catch (e) { toast(e.message); }
+}
+async function resetPin(id, name){
+  const pin = prompt('New PIN for ' + name + ' (4 to 8 digits):'); if (!pin) return;
+  try { await api('PUT', 'users/' + id, { pin }); toast('PIN changed'); } catch (e) { toast(e.message); }
+}
+const saveTwitchKeys = () => act('PUT', 'settings', { twitchClientId: $('#set-twid').value, twitchSecret: $('#set-twsec').value }, 'Twitch keys saved');
 
 // ---------------- Server log ----------------
 async function loadLog(){
@@ -1878,7 +1847,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; setupCollapse(); renderDemo(); renderLive(); renderCameras(); renderStreams(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; setupCollapse(); renderDemo(); renderLive(); renderCameras(); renderStreams(); renderPeople(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;

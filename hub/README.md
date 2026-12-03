@@ -30,6 +30,12 @@ Give the server machine a **fixed IP** (a DHCP reservation on your router or Uni
 
 Then open `http://<server-ip>:8080/admin`.
 
+## People and Twitch alerts
+Admin → **People**: add each person with a PIN. They open `http://<hub>:8080/me` on their phone, pick their name and enter their PIN.
+- **Twitch**: add channels, ⭐ the ones you want full-screen alerts for, pick the sound (or upload your own) and which screens. First the admin adds free Twitch app keys: dev.twitch.tv/console/apps → Register Your Application (OAuth Redirect URL `http://localhost`, category Other, Confidential) → copy the Client ID and a New Secret into Settings → Twitch.
+- **Runs**: tick screens a person may change. Anyone signed in can push countdowns, alerts and streams to any screen.
+- **Admin**: a person marked admin can use the admin page by signing in at /me first.
+
 ## Red alert
 Press **🚨 Red alert** at the top of the admin. Choose red or yellow, an optional message and the sound, then **Engage**. Every iPad pulses until you press **Stand down**.
 

@@ -118,6 +118,7 @@ function defaultState() {
     scenes: [],
     cameras: [],
     streams: [],
+    users: [],
     // 2 across x 3 down; iPads 1-6 numbered left to right, top to bottom
     wall: { cols: 2, rows: 3, orientation: 'landscape', gap: 0.15, cells: { 1: [0, 0], 2: [1, 0], 3: [0, 1], 4: [1, 1], 5: [0, 2], 6: [1, 2] } },
     screensaver: { active: false, mode: 'cycle', text: 'WAR ROOM', color: 'red', speed: 1, startedAt: 0, endAt: 0,
@@ -139,7 +140,7 @@ function loadState() {
   const d = defaultState();
   state.settings = Object.assign({}, d.settings, state.settings || {});
   state.settings.schedule = Object.assign({}, d.settings.schedule, state.settings.schedule || {});
-  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras', 'streams']) if (!Array.isArray(state[k])) state[k] = d[k];
+  for (const k of ['layouts', 'timers', 'displays', 'scenes', 'alarms', 'lists', 'cameras', 'streams', 'users']) if (!Array.isArray(state[k])) state[k] = d[k];
   // Alarms stay up for at least 15 minutes (older alarms were set in seconds, 5 minutes by default)
   for (const a of state.alarms) {
     if (!(a.duration >= 900)) a.duration = 900;
@@ -544,6 +545,225 @@ function setRedAlert(b) {
     console.log('[red alert]', redAlert.level);
   }
   broadcast();
+}
+
+// ---------- People: each person signs in with their name + a PIN and has their own things ----------
+// state.users: [{ id, name, color, admin, pinSalt, pinHash, screens: [display ids they run], alertScreens: [], twitch: [{ login, star, sound, seconds }] }]
+// Sessions live in their own file so they never show up in the admin's state.
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+let sessions = {};
+try { sessions = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8').replace(/^﻿/, '')) || {}; } catch (e) { sessions = {}; }
+let sessTimer = null;
+const saveSessions = () => { clearTimeout(sessTimer); sessTimer = setTimeout(() => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions)); } catch (e) { console.log('[people] could not save sessions:', e.message); } }, 300); };
+const SESSION_DAYS = 180;
+const pinHash = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
+const pinOk = pin => /^\d{4,8}$/.test(String(pin || ''));
+function setPin(u, pin) { u.pinSalt = crypto.randomBytes(12).toString('hex'); u.pinHash = pinHash(pin, u.pinSalt); }
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  return out;
+}
+function currentUser(req) {
+  const tok = cookies(req).wr_user || req.headers['x-user'];
+  const s = tok && sessions[tok];
+  if (!s || s.exp < Date.now()) return null;
+  return byId(state.users, s.userId) || null;
+}
+const loginFails = {}; // userId -> { n, until }: 5 wrong PINs locks that name for 5 minutes
+function userPublic(u) { return { id: u.id, name: u.name, color: u.color || 'blue', admin: !!u.admin, screens: u.screens || [], alertScreens: u.alertScreens || [], hasPin: !!u.pinHash, channels: (u.twitch || []).length }; }
+function userOwn(u) { return Object.assign(userPublic(u), { twitch: u.twitch || [] }); }
+function cleanChannel(c) {
+  const login = String(c.login || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '').slice(0, 25);
+  if (login.length < 2) return null;
+  const snd = String(c.sound || 'chime');
+  return { login, star: !!c.star, sound: SOUNDS.includes(snd) || (snd.startsWith('file:') && soundFileOk(snd.slice(5))) ? snd : 'chime', seconds: Math.max(10, Math.min(900, parseInt(c.seconds, 10) || 60)) };
+}
+
+// ---------- Uploaded sounds (data/sounds): usable for Twitch alerts and anywhere a sound is picked ----------
+const SOUNDS_DIR = path.join(DATA_DIR, 'sounds');
+const SOUND_EXT = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac' };
+function soundFiles() { try { return fs.readdirSync(SOUNDS_DIR).filter(f => SOUND_EXT[path.extname(f).toLowerCase()]).sort(); } catch (e) { return []; } }
+function soundFileOk(name) { return !!name && !/[\\/]|\.\./.test(name) && SOUND_EXT[path.extname(name).toLowerCase()] && fs.existsSync(path.join(SOUNDS_DIR, name)); }
+
+// ---------- Twitch: who's live, polled every 30 s with the app's own token (no Twitch sign-in needed) ----------
+const twitch = { token: '', tokenExp: 0, live: {}, users: {}, at: 0, error: '', busy: false, polledLogins: '' };
+function twitchReady() { return !!(state.settings.twitchClientId && state.settings.twitchSecret); }
+function allTwitchLogins() { const s = new Set(); for (const u of state.users) for (const c of u.twitch || []) s.add(c.login); return [...s]; }
+async function twitchToken(force) {
+  if (!force && twitch.token && Date.now() < twitch.tokenExp) return twitch.token;
+  const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', signal: AbortSignal.timeout(10000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: state.settings.twitchClientId, client_secret: state.settings.twitchSecret, grant_type: 'client_credentials' }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error('Twitch sign-in failed (' + (j.message || 'HTTP ' + r.status) + ') - check the Client ID and Secret');
+  twitch.token = j.access_token; twitch.tokenExp = Date.now() + Math.max(60, (j.expires_in || 3600) - 3600) * 1000;
+  return twitch.token;
+}
+async function helix(pathQ) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const tok = await twitchToken(attempt > 0);
+    const r = await fetch('https://api.twitch.tv/helix/' + pathQ, { signal: AbortSignal.timeout(10000), headers: { Authorization: 'Bearer ' + tok, 'Client-Id': state.settings.twitchClientId } });
+    if (r.status === 401 && attempt === 0) continue; // token expired: get a new one and retry once
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Twitch ' + r.status + ': ' + (j.message || ''));
+    return j.data || [];
+  }
+}
+async function pollTwitch() {
+  if (twitch.busy || !twitchReady()) return;
+  const logins = allTwitchLogins();
+  if (!logins.length) { twitch.live = {}; return; }
+  twitch.busy = true;
+  try {
+    const chunks = []; for (let i = 0; i < logins.length; i += 100) chunks.push(logins.slice(i, i + 100));
+    // names and profile pictures, refreshed daily
+    const stale = logins.filter(l => !twitch.users[l] || Date.now() - twitch.users[l].at > 86400000);
+    for (let i = 0; i < stale.length; i += 100) {
+      const got = await helix('users?' + stale.slice(i, i + 100).map(l => 'login=' + encodeURIComponent(l)).join('&'));
+      for (const u of got) twitch.users[u.login] = { name: u.display_name, image: u.profile_image_url, id: u.id, at: Date.now() };
+      for (const l of stale.slice(i, i + 100)) if (!twitch.users[l]) twitch.users[l] = { name: l, image: '', id: '', at: Date.now(), missing: true };
+    }
+    const live = {};
+    for (const c of chunks) {
+      const got = await helix('streams?first=100&' + c.map(l => 'user_login=' + encodeURIComponent(l)).join('&'));
+      for (const s of got) live[s.user_login] = { id: s.id, title: s.title, game: s.game_name, viewers: s.viewer_count, startedAt: Date.parse(s.started_at) || 0, thumb: s.thumbnail_url };
+    }
+    // newly live (a new stream id) → alerts for everyone who starred that channel. Only channels that were
+    // already being checked last time count, so a restart (or adding someone who's already live) doesn't set off alerts.
+    const prevPolled = new Set(twitch.polledLogins ? twitch.polledLogins.split(',') : []);
+    for (const [login, s] of Object.entries(live)) {
+      const was = twitch.live[login];
+      if ((was && was.id === s.id) || !prevPolled.has(login)) continue;
+      announceLive(login, s);
+    }
+    twitch.live = live; twitch.at = Date.now(); twitch.error = ''; twitch.polledLogins = logins.slice().sort().join(',');
+  } catch (e) {
+    if (twitch.error !== e.message) console.log('[twitch]', e.message);
+    twitch.error = e.message; twitch.at = Date.now();
+  } finally { twitch.busy = false; }
+}
+function announceLive(login, s, onlyUser) {
+  const who = twitch.users[login] || { name: login };
+  console.log(`[twitch] ${who.name} went live: ${s.title || ''}`);
+  // one alert per set of screens (two people starring the same channel for the same screens get one alert)
+  const groups = {};
+  for (const u of state.users) {
+    if (onlyUser && u.id !== onlyUser) continue;
+    const c = (u.twitch || []).find(x => x.login === login && x.star);
+    if (!c) continue;
+    const scr = (u.alertScreens || []).slice().sort(), key = scr.join(',');
+    if (!groups[key]) groups[key] = { displays: scr, sound: c.sound, seconds: c.seconds };
+  }
+  for (const [key, g] of Object.entries(groups)) {
+    raiseAlert({ title: who.name || login, sub: 'IS LIVE' + (s.game ? '  ·  ' + s.game : '') + (s.title ? '  ·  ' + s.title.slice(0, 70) : ''),
+      color: 'purple', sound: g.sound, displays: g.displays, until: Date.now() + g.seconds * 1000, image: '/avatar/' + login,
+      source: 'twitch:' + login + ':' + key, kind: 'twitch' });
+  }
+}
+setInterval(pollTwitch, 30000);
+setTimeout(pollTwitch, 5000);
+function twitchStatusFor(logins) {
+  const out = {};
+  for (const l of logins) {
+    const u = twitch.users[l] || {}, s = twitch.live[l];
+    out[l] = { name: u.name || l, missing: !!u.missing, avatar: u.image ? '/avatar/' + l : '', live: !!s,
+      title: s ? s.title : '', game: s ? s.game : '', viewers: s ? s.viewers : 0, startedAt: s ? s.startedAt : 0 };
+  }
+  return out;
+}
+// Profile pictures: fetched once from Twitch and kept in data/avatars, so the iPads load them from the hub
+const AVATAR_DIR = path.join(DATA_DIR, 'avatars');
+const avatarBusy = {};
+async function serveAvatar(res, login) {
+  login = String(login).toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const file = path.join(AVATAR_DIR, login + '.img');
+  const send = () => fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': buf[0] === 0x89 ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=3600' }); res.end(buf);
+  });
+  let fresh = false; try { fresh = Date.now() - fs.statSync(file).mtimeMs < 7 * 86400000; } catch (e) { /* not cached yet */ }
+  const u = twitch.users[login];
+  if (fresh || !u || !u.image) return send();
+  try {
+    if (!avatarBusy[login]) avatarBusy[login] = fetch(u.image, { signal: AbortSignal.timeout(10000) }).then(r => r.ok ? r.arrayBuffer() : null)
+      .then(b => { if (b) { fs.mkdirSync(AVATAR_DIR, { recursive: true }); fs.writeFileSync(file, Buffer.from(b)); } }).finally(() => { delete avatarBusy[login]; });
+    await avatarBusy[login];
+  } catch (e) { /* fall back to whatever is cached */ }
+  send();
+}
+
+// ---------- The /api/me endpoints: what a signed-in person can do ----------
+async function meApi(req, res, parts, user) {
+  const kind = parts[2] || '', method = req.method, now = Date.now();
+  const body = method === 'GET' ? {} : await readBody(req).catch(() => ({})) || {};
+  const done = (extra) => { saveState(); broadcast(); return json(res, 200, Object.assign({ ok: true }, extra || {})); };
+  const canRun = id => user.admin || (user.screens || []).includes(id); // screens assigned to them
+  if (!kind && method === 'GET') {
+    return json(res, 200, { user: userOwn(user), twitchReady: twitchReady(), twitchError: twitch.error, twitchAt: twitch.at,
+      status: twitchStatusFor((user.twitch || []).map(c => c.login)),
+      displays: state.displays.map(d => ({ id: d.id, name: d.name || d.id, online: [...clients].some(c => c.id === d.id && !c.preview), mine: canRun(d.id),
+        layoutId: d.layoutId, cast: !!d.cast, rotating: !!(d.shuffle && d.shuffle.enabled) })),
+      layouts: state.layouts.filter(l => !l.hidden).map(l => ({ id: l.id, name: l.name })),
+      sounds: SOUNDS.filter(s => s !== 'none').concat(soundFiles().map(f => 'file:' + f)), timezone: homeTz(), serverNow: now, version: APP_VERSION });
+  }
+  if (kind === 'settings' && method === 'PUT') {
+    if (Array.isArray(body.twitch)) {
+      const seen = new Set(); user.twitch = [];
+      for (const c of body.twitch.slice(0, 200)) { const x = cleanChannel(c); if (x && !seen.has(x.login)) { seen.add(x.login); user.twitch.push(x); } }
+      setTimeout(pollTwitch, 300); // pick up new channels straight away
+    }
+    if (Array.isArray(body.alertScreens)) user.alertScreens = body.alertScreens.map(String).filter(id => byId(state.displays, id));
+    if (body.color && COLORS.concat(['pink', 'cyan']).includes(body.color)) user.color = body.color;
+    return done({ user: userOwn(user) });
+  }
+  if (kind === 'pin' && method === 'POST') {
+    if (user.pinHash && pinHash(body.old || '', user.pinSalt) !== user.pinHash) return json(res, 403, { error: 'Your current PIN is wrong' });
+    if (!pinOk(body.pin)) return json(res, 400, { error: 'A PIN is 4 to 8 digits' });
+    setPin(user, body.pin); return done();
+  }
+  if (kind === 'test' && method === 'POST') { // a test alert for one of their channels (or a sample)
+    const login = String(body.login || '').toLowerCase(), c = (user.twitch || []).find(x => x.login === login) || { sound: 'chime', seconds: 20 };
+    const who = twitch.users[login] || { name: login || 'Test streamer' };
+    raiseAlert({ title: who.name || login, sub: 'IS LIVE  ·  TEST ALERT FROM ' + user.name.toUpperCase(), color: 'purple', sound: c.sound,
+      displays: user.alertScreens || [], until: now + Math.min(c.seconds, 30) * 1000, image: login ? '/avatar/' + login : '', source: 'twitch-test:' + user.id, kind: 'twitch' });
+    return json(res, 200, { ok: true });
+  }
+  if (kind === 'push' && method === 'POST') { // put something on any screens (it doesn't change their layouts)
+    const ids = (Array.isArray(body.displays) ? body.displays : []).map(String).filter(id => byId(state.displays, id));
+    if (body.type === 'alert') {
+      raiseAlert({ title: str(body.title || 'Alert', 40), sub: str((body.sub || '') + '  ·  FROM ' + user.name.toUpperCase(), 120), color: color(body.color), sound: SOUNDS.includes(body.sound) || String(body.sound || '').startsWith('file:') ? body.sound : 'chime',
+        displays: ids, until: now + Math.max(5, Math.min(900, +body.seconds || 30)) * 1000, source: 'push:' + user.id + ':' + now });
+      return json(res, 200, { ok: true });
+    }
+    if (!ids.length) return json(res, 400, { error: 'Pick at least one screen' });
+    let panel = null;
+    if (body.type === 'stream') panel = cleanPanel({ type: 'media', source: 'twitch', channel: String(body.channel || '').toLowerCase(), muted: true });
+    if (body.type === 'countdown') panel = cleanPanel(Object.assign({}, body.panel, { type: 'countdown' }));
+    if (!panel) return json(res, 400, { error: 'Unknown push' });
+    for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
+    return done();
+  }
+  if (kind === 'screen' && method === 'POST') { // run one of their assigned screens
+    const d = byId(state.displays, parts[3]);
+    if (!d) return json(res, 404, { error: 'No such screen' });
+    if (body.stop) { delete d.cast; return done(); } // anyone may clear what they pushed
+    if (!canRun(d.id)) return json(res, 403, { error: 'That screen isn\'t assigned to you' });
+    if (body.layoutId && byId(state.layouts, body.layoutId)) { d.layoutId = String(body.layoutId); delete d.cast; if (d.shuffle) d.shuffle.enabled = false; }
+    return done();
+  }
+  if (kind === 'sound' && method === 'POST') { // upload a sound (raw body; ?name=bell.mp3)
+    const name = String(new URL(req.url, 'http://x').searchParams.get('name') || '').replace(/[^\w .-]/g, '').trim().slice(0, 60);
+    if (!SOUND_EXT[path.extname(name).toLowerCase()]) return json(res, 400, { error: 'Use an MP3, WAV or M4A file' });
+    const chunks = []; let size = 0, tooBig = false;
+    await new Promise(r => { req.on('data', c => { size += c.length; if (size > 4e6) tooBig = true; else chunks.push(c); }); req.on('end', r); req.on('error', r); });
+    if (tooBig) return json(res, 400, { error: 'Sounds must be under 4 MB' });
+    fs.mkdirSync(SOUNDS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(SOUNDS_DIR, name), Buffer.concat(chunks));
+    console.log(`[people] ${user.name} added the sound ${name}`);
+    return json(res, 200, { ok: true, sound: 'file:' + name });
+  }
+  return json(res, 404, { error: 'Not found' });
 }
 
 // ---------- Alerts (full-screen flash + sound on the iPads) ----------
@@ -1342,13 +1562,13 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
-const authed = req => !ADMIN_PIN || req.headers['x-pin'] === ADMIN_PIN;
+const authed = req => !ADMIN_PIN || req.headers['x-pin'] === ADMIN_PIN || !!((u => u && u.admin)(currentUser(req)));
 
 // ---------- Validation ----------
 const COLORS = ['red', 'green', 'amber', 'blue', 'white', 'orange', 'purple'];
 const SOUNDS = ['none', 'chime', 'beep', 'bell', 'siren', 'klaxon', 'pips', 'arcade', 'whoop'];
 const color = c => (COLORS.includes(c) ? c : 'red');
-const sound = s => (SOUNDS.includes(s) ? s : 'none');
+const sound = s => (SOUNDS.includes(s) || (typeof s === 'string' && s.startsWith('file:') && soundFileOk(s.slice(5))) ? s : 'none');
 // How a clock's name is shown: size, colour and style (to tell clocks apart at a glance)
 const LABEL_COLORS = ['dim', 'white', 'match', 'red', 'green', 'amber', 'blue', 'orange', 'purple', 'pink', 'cyan', 'yellow', 'lime'];
 const labelLook = p => ({
@@ -1473,6 +1693,30 @@ async function publicApi(req, res, parts) {
     if (!byId(state.displays, id)) return json(res, 404, {});
     return json(res, 200, payloadFor({ id, mirror: true }));
   }
+  if (req.method === 'GET' && kind === 'people') return json(res, 200, { people: state.users.map(u => ({ id: u.id, name: u.name, color: u.color || 'blue' })) });
+  if (req.method === 'POST' && kind === 'login') {
+    const body = await readBody(req).catch(() => ({})) || {};
+    const u = byId(state.users, String(body.id || ''));
+    if (!u || !u.pinHash) return json(res, 403, { error: 'Unknown person' });
+    const f = loginFails[u.id];
+    if (f && f.n >= 5 && Date.now() < f.until) return json(res, 429, { error: `Too many wrong PINs, try again in ${Math.ceil((f.until - Date.now()) / 60000)} min` });
+    if (pinHash(body.pin || '', u.pinSalt) !== u.pinHash) {
+      const g = loginFails[u.id] = { n: (f && Date.now() < f.until ? f.n : 0) + 1, until: Date.now() + 5 * 60000 };
+      console.log(`[people] wrong PIN for ${u.name} (${g.n})`);
+      return json(res, 403, { error: 'Wrong PIN' });
+    }
+    delete loginFails[u.id];
+    const tok = crypto.randomBytes(24).toString('hex');
+    sessions[tok] = { userId: u.id, exp: Date.now() + SESSION_DAYS * 86400000 }; saveSessions();
+    res.setHeader('Set-Cookie', `wr_user=${tok}; Path=/; Max-Age=${SESSION_DAYS * 86400}; SameSite=Lax; HttpOnly`);
+    console.log(`[people] ${u.name} signed in`);
+    return json(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && kind === 'logout') {
+    const tok = cookies(req).wr_user; if (tok) { delete sessions[tok]; saveSessions(); }
+    res.setHeader('Set-Cookie', 'wr_user=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly');
+    return json(res, 200, { ok: true });
+  }
   if (req.method === 'GET' && kind === 'flights') return json(res, 200, flightsPublic());
   if (req.method === 'GET' && kind === 'trains') {
     if (id === 'network') return trains.net ? json(res, 200, { v: trains.net.v, builtAt: trains.net.builtAt, lines: trains.net.lines, stations: trains.net.stations, legend: trains.net.legend }) : json(res, 404, { error: 'not ready' });
@@ -1527,8 +1771,11 @@ async function api(req, res, parts) {
     for (const d of state.displays) if (d.cast) showing[d.id] = 'cast';
     if (demo.active) for (const d of state.displays) showing[d.id] = 'demo';
     const cameras = state.cameras.map(c => Object.assign(camPublic(c), { live: cams[c.id] ? { running: cams[c.id].running, error: cams[c.id].error, fps: cams[c.id].fps, frameAt: cams[c.id].frameAt } : null }));
-    const settings = { ...state.settings, tfnswKey: state.settings.tfnswKey ? '••••••••' + state.settings.tfnswKey.slice(-4) : '' };
-    return json(res, 200, { ...state, settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, jsErrors, configErrors, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
+    const mask = v => v ? '••••••••' + String(v).slice(-4) : '';
+    const settings = { ...state.settings, tfnswKey: mask(state.settings.tfnswKey), twitchSecret: mask(state.settings.twitchSecret) };
+    const allLogins = allTwitchLogins();
+    return json(res, 200, { ...state, users: state.users.map(userOwn), soundFiles: soundFiles(), twitchInfo: { ready: twitchReady(), error: twitch.error, at: twitch.at, channels: allLogins.length, live: Object.keys(twitch.live).length },
+      settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, jsErrors, configErrors, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
   }
 
@@ -1536,6 +1783,34 @@ async function api(req, res, parts) {
   if (kind === 'redalert' && (method === 'POST' || method === 'DELETE')) {
     setRedAlert(method === 'DELETE' ? null : body);
     return json(res, 200, { ok: true, redAlert });
+  }
+
+  // ---- People ----
+  if (kind === 'users') {
+    if (method === 'POST' && !id) {
+      const name = str(body.name || '', 40).trim();
+      if (!name) return json(res, 400, { error: 'Give them a name' });
+      if (state.users.some(u => u.name.toLowerCase() === name.toLowerCase())) return json(res, 400, { error: 'Someone already has that name' });
+      if (!pinOk(body.pin)) return json(res, 400, { error: 'A PIN is 4 to 8 digits' });
+      const u = { id: uniqueId(state.users, name), name, color: body.color || 'blue', admin: !!body.admin, screens: [], alertScreens: [], twitch: [] };
+      setPin(u, body.pin); state.users.push(u);
+      return done({ ok: true, id: u.id });
+    }
+    const u = id && byId(state.users, id);
+    if (!u) return json(res, 404, { error: 'No such person' });
+    if (method === 'PUT') {
+      if (body.name) u.name = str(body.name, 40).trim() || u.name;
+      if (body.color) u.color = String(body.color);
+      if (body.admin !== undefined) u.admin = !!body.admin;
+      if (Array.isArray(body.screens)) u.screens = body.screens.map(String).filter(x => byId(state.displays, x));
+      if (body.pin) { if (!pinOk(body.pin)) return json(res, 400, { error: 'A PIN is 4 to 8 digits' }); setPin(u, body.pin); delete loginFails[u.id]; }
+      return done();
+    }
+    if (method === 'DELETE') {
+      state.users = state.users.filter(x => x !== u);
+      for (const [t, s] of Object.entries(sessions)) if (s.userId === u.id) delete sessions[t];
+      saveSessions(); return done();
+    }
   }
 
   // ---- Start the same layout rotation on several screens at once (so they change in step) ----
@@ -1966,6 +2241,8 @@ async function api(req, res, parts) {
   // ---- Settings ----
   if (kind === 'settings' && method === 'PUT') {
     if (body.dailyRefresh !== undefined) state.settings.dailyRefresh = !!body.dailyRefresh;
+    if (body.twitchClientId !== undefined) { state.settings.twitchClientId = str(body.twitchClientId, 100).trim(); twitch.token = ''; twitch.error = ''; setTimeout(pollTwitch, 500); }
+    if (body.twitchSecret !== undefined && !/^•/.test(body.twitchSecret)) { state.settings.twitchSecret = str(body.twitchSecret, 100).trim(); twitch.token = ''; twitch.error = ''; setTimeout(pollTwitch, 500); }
     if (body.tfnswKey !== undefined && !/^•/.test(body.tfnswKey)) { state.settings.tfnswKey = str(body.tfnswKey, 400).trim(); trains.at = 0; trains.netTried = 0; trains.error = ''; }
     if (body.videosDir !== undefined) {
       const dir = String(body.videosDir || '').trim();
@@ -2003,6 +2280,20 @@ async function handler(req, res) {
     if (p === '/') { res.writeHead(302, { Location: '/admin' }); return res.end(); }
     if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, startedAt: STARTED_AT, serverNow: Date.now() });
     if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
+    if (p === '/me' || p === '/me/') return serveFile(res, 'me.html');
+    if (parts[1] === 'api' && parts[2] === 'me') {
+      const u = currentUser(req);
+      if (!u) return json(res, 401, { error: 'Sign in first' });
+      return meApi(req, res, parts.slice(1), u);
+    }
+    let am;
+    if ((am = p.match(/^\/avatar\/([A-Za-z0-9_]{1,25})$/))) return serveAvatar(res, am[1]);
+    if ((am = p.match(/^\/sounds\/([^/]+)$/))) {
+      const f = decodeURIComponent(am[1]);
+      if (!soundFileOk(f)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': SOUND_EXT[path.extname(f).toLowerCase()], 'Cache-Control': 'public, max-age=86400' });
+      return fs.createReadStream(path.join(SOUNDS_DIR, f)).pipe(res);
+    }
     if (/^\/d\/[A-Za-z0-9_-]{1,40}\/?$/.test(p) || p === '/preview') return serveFile(res, 'display.html');
     if (p === '/digital.ttf') return serveFile(res, 'digital.ttf', true);
     if (p === '/warroom-ca.cer') {

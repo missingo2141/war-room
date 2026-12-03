@@ -2,6 +2,12 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.15.0 — 2026-12-04
+- **People**: add people in the admin (People section) with their own PIN. Each signs in at **/me** on the hub's address (phone-friendly) and gets their own page. Mark someone **admin** to give them the whole admin page; tick the screens they **run** to let them change what those screens show. Five wrong PINs locks that name for 5 minutes.
+- **Twitch, per person**: everyone keeps their own channel list showing who's live (avatar, game, title, viewers, how long), checked every 30 seconds. ⭐ a channel for a **full-screen alert with the streamer's picture** when they go live, with their own sound and time on screen, on the screens they choose. Needs free Twitch app keys (Settings → Twitch).
+- **Upload your own sounds** (MP3/WAV/M4A) from the people page; they appear in every sound picker.
+- **Put things on the wall from your phone**: anyone signed in can push an event countdown (the plain-text one), an alert, or a live Twitch stream to any screens, and stop it again.
+
 ## 1.14.0 — 2026-12-03
 - **Rotate layouts** (🔁 Rotate… on any screen's card, replacing Shuffle): pick the layouts a screen cycles through, put them in order, and give **each one its own time** in seconds, minutes or hours (e.g. clocks for 2 minutes, weather for 30 seconds). Random order is still an option. **Also run this on** other screens to start them together so they change in step. Each rotating screen's card shows what's on and what's next, with a countdown to the change; *Next ›* skips ahead. Existing shuffles keep working.
 
