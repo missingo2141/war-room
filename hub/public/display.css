@@ -413,3 +413,30 @@ body.redalert #redalert{ display: block; }
 #alert.has-img #alert-img{ display: block; }
 #alert.has-img.flash #alert-title{ -webkit-animation: none; animation: none; }
 #alert.has-img #alert-sub{ white-space: normal; max-width: 92%; letter-spacing: 0.2em; line-height: 1.35; }
+
+/* ---------- Pokémon GO events ---------- */
+.po{ position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 2.5% 3%; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e6edf5; text-align: left; }
+.po-head{ display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: baseline; -webkit-align-items: baseline; align-items: baseline; margin-bottom: 0.4em; }
+.po-title{ -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; font: 1.7em "digital", monospace; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; }
+.po-page{ font-size: 0.75em; color: rgba(255,255,255,0.45); letter-spacing: 0.15em; }
+.po-list{ -webkit-box-flex: 1; -webkit-flex: 1 1 0; flex: 1 1 0; min-height: 0; height: 0; overflow: hidden; position: relative; }
+.po-day{ font-size: 0.72em; font-weight: 800; letter-spacing: 0.3em; color: rgba(255,255,255,0.5); padding: 0.55em 0 0.25em; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 0.2em; }
+.po-row{ display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; padding: 0.35em 0; }
+.po-pic{ width: 2.6em; height: 2.6em; -webkit-flex-shrink: 0; flex-shrink: 0; margin-right: 0.6em; border-radius: 0.4em; background: #1b222c center / cover no-repeat; border-left: 0.25em solid; }
+.po-pic.mon{ background-size: contain; background-color: rgba(255,255,255,0.06); }
+.po-bar{ width: 0.3em; height: 2.4em; -webkit-flex-shrink: 0; flex-shrink: 0; margin-right: 0.6em; border-radius: 0.2em; background: currentColor; }
+.po-txt{ -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; }
+.po-name{ font-weight: 700; font-size: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.po-when{ font-size: 0.78em; color: rgba(255,255,255,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.po-when b{ color: #fff; } .po-when .po-on{ color: #3dff8a; }
+.po-detail{ font-size: 0.72em; color: rgba(255,255,255,0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.po-tag{ font-size: 0.6em; font-weight: 800; letter-spacing: 0.12em; padding: 0.3em 0.6em; border-radius: 0.4em; margin-left: 0.6em; white-space: nowrap; color: #05070a; background: currentColor; }
+.po-tag{ background: none; border: 1px solid; color: inherit; }
+.po-empty{ margin-top: 2em; text-align: center; color: rgba(255,255,255,0.5); }
+.po-cday{ color: #3dff8a; } .po-spot{ color: #ffb000; } .po-raid{ color: #ff5a4f; } .po-research{ color: #4fb6ff; } .po-event{ color: #b98cff; }
+.po-bonus{ color: #2ff3e0; } .po-rocket{ color: #9aa3ad; } .po-gbl{ color: #ff6ad5; } .po-season{ color: #7a8594; }
+.po-row .po-txt{ color: #e6edf5; }
+.po-pic{ border-left-color: currentColor; }
+
+.po .po-row{ margin: 0; } .po .po-day{ margin-top: 0; }

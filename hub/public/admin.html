@@ -750,7 +750,8 @@ function renameTask(lid, iid){
 
 // ---------------- Layouts ----------------
 const TYPE_LABEL = { clock:'Digital clock', analog:'Analog clock', timer:'Game timer', countdown:'Countdown to date', age:'Age / time since',
-  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', media:'Video / YouTube / Twitch', camera:'Camera', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', spawn:'Repeating spawn', message:'Message' };
+  alarm:'Alarm clock', tasks:'Task list', photos:'Photo slideshow', media:'Video / YouTube / Twitch', camera:'Camera', date:'Today (date + calendar)', progress:'Day/week/year progress', weather:'Weather', pogo:'Pokémon GO events', spawn:'Repeating spawn', message:'Message' };
+const POGO_CATS = [['cday','Community Days'],['spot','Spotlight Hours'],['raid','Raids & Max battles'],['research','Research'],['event','Events'],['bonus','Bonus hours'],['rocket','Team GO Rocket'],['gbl','GO Battle League'],['season','Seasons & updates']];
 function panelSummary(p){
   switch (p.type) {
     case 'clock': return `🕐 ${p.label} (${p.tz})`;
@@ -767,6 +768,7 @@ function panelSummary(p){
     case 'camera': { const c = S.cameras.find(x => x.id === p.cameraId); return '📷 ' + (c ? c.name : '(no camera)'); }
     case 'progress': return '▰ ' + p.bars.join('/');
     case 'weather': return `☁ ${p.label}`;
+    case 'pogo': return `⚡ Pokémon GO events · next ${p.days} days`;
     default: return `✉ "${p.text}"`;
   }
 }
@@ -857,6 +859,7 @@ function defaultPanel(type){
     timer: { type, timerId: S.timers[0] ? S.timers[0].id : '' },
     countdown: { type, label:'New Year', target: y + '-01-01T00:00', tz:'', format:'auto', color:'green', sound:'chime', flash:true },
     age: { type, label:'Age', birth:'1990-01-01T00:00', tz:'', format:'ymd', color:'amber' },
+    pogo: { type, title:'POKÉMON GO EVENTS', days:7, hide:['season'], hour12:true, images:true, pageSecs:10, color:'green' },
     alarm: { type, alarmId:'', color:'red', showSeconds:false, dateFormat:'daydate', dateLarge:false },
     tasks: { type, listId: S.lists[0] ? S.lists[0].id : '', color:'amber', showDone:true },
     date: { type, tz:'', color:'red', showCalendar:true },
@@ -903,6 +906,7 @@ function panelShort(p){
     case 'age': return [p.label, 'age'];
     case 'tasks': { const l = S.lists.find(x => x.id === p.listId); return [l ? l.name : '?', 'task list']; }
     case 'weather': return [p.label, 'weather'];
+    case 'pogo': return ['Pokémon GO', 'events'];
     case 'spawn': return [p.label, 'spawn'];
     case 'message': return [p.text, 'message'];
     case 'photos': return [p.album || 'Photos', 'slideshow'];
@@ -950,6 +954,11 @@ function renderPanels(){
       case 'date': f = `<div class="row">${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}${F.check(i,'showCalendar','month calendar',p.showCalendar)}</div>`; break;
       case 'progress': f = `<div class="row">${['day','week','month','year'].map(b => `<label class="row muted"><input type="checkbox" data-bar="${b}" data-i="${i}" ${p.bars.includes(b)?'checked':''}> ${b}</label>`).join('')}
         ${F.tz(i,p.tz,'Timezone',true)}${F.color(i,p.color)}</div>`; break;
+      case 'pogo': f = `<div class="row">${F.text(i,'title','Heading',p.title)}${F.color(i,p.color)}
+          ${F.select(i,'days','Show the next',String(p.days),[['3','3 days'],['7','7 days'],['14','14 days']])}${F.select(i,'pageSecs','Next page after',String(p.pageSecs||10),[['6','6 s'],['10','10 s'],['15','15 s'],['30','30 s']])}</div>
+        <div class="row">${F.check(i,'images','pictures',p.images !== false)}${F.check(i,'hour12','12-hour times',p.hour12 !== false)}</div>
+        <div class="row"><span class="muted">Leave out:</span>${POGO_CATS.map(([k,n]) => `<label class="row muted"><input type="checkbox" class="pg-hide" data-i="${i}" value="${k}" ${(p.hide||[]).includes(k)?'checked':''}> ${n}</label>`).join('')}</div>
+        <p class="muted">Events from LeekDuck.com (updated every couple of hours). Times are shown in the wall's timezone.</p>`; break;
       case 'weather': f = `<div class="row">${F.text(i,'label','Label',p.label)}<button class="small" onclick="findPlace(${i})">Find place…</button></div>${F.look(i,p)}
         <div class="row">${F.num(i,'lat','Latitude',p.lat)}${F.num(i,'lon','Longitude',p.lon)}
           ${F.select(i,'units','Units',p.units,[['C','°C'],['F','°F'],['CF','°C with °F under'],['FC','°F with °C under']])}
@@ -992,6 +1001,8 @@ function syncDraft(){
     // only when this panel's boxes are on screen (the screen map can hide the others)
     if (p.type === 'progress' && document.querySelector(`#l-panels [data-bar][data-i="${i}"]`))
       p.bars = [...document.querySelectorAll(`#l-panels [data-bar][data-i="${i}"]:checked`)].map(x => x.dataset.bar);
+    if (p.type === 'pogo' && document.querySelector(`#l-panels .pg-hide[data-i="${i}"]`))
+      p.hide = [...document.querySelectorAll(`#l-panels .pg-hide[data-i="${i}"]:checked`)].map(x => x.value);
   });
 }
 function movePanel(i, dir){ syncDraft(); const [p] = draft.panels.splice(i, 1); draft.panels.splice(i + dir, 0, p); if (focus === i) focus = i + dir; renderPanels(); }

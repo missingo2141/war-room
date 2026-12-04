@@ -766,6 +766,88 @@ async function meApi(req, res, parts, user) {
   return json(res, 404, { error: 'Not found' });
 }
 
+// ---------- Pokémon GO events (from LeekDuck.com, via the ScrapedDuck feed) ----------
+// Fetched every 2 hours (only while a screen has the panel) and kept on disk, so a short internet drop doesn't empty it.
+const POGO_URL = 'https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.min.json';
+const POGO_FILE = path.join(DATA_DIR, 'pogo-events.json');
+const pogo = { list: null, at: 0, error: '', busy: false, tried: 0 };
+try { const c = JSON.parse(fs.readFileSync(POGO_FILE, 'utf8')); if (Array.isArray(c.list)) { pogo.list = c.list; pogo.at = c.at || 0; } } catch (e) { /* not fetched yet */ }
+async function refreshPogo(force) {
+  if (pogo.busy || (!force && (Date.now() - pogo.at < 2 * 3600000 || Date.now() - pogo.tried < 5 * 60000))) return;
+  pogo.busy = true; pogo.tried = Date.now();
+  try {
+    const r = await fetch(POGO_URL, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': 'WarRoomHub/' + APP_VERSION } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const list = await r.json();
+    if (!Array.isArray(list)) throw new Error('unexpected data');
+    pogo.list = list; pogo.at = Date.now(); pogo.error = '';
+    fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(POGO_FILE, JSON.stringify({ at: pogo.at, list }));
+    console.log(`[pogo] ${list.length} events from LeekDuck`);
+    broadcast();
+  } catch (e) { pogo.error = e.message; console.log('[pogo] fetch failed:', e.message); }
+  finally { pogo.busy = false; }
+}
+const POGO_CATS = ['cday', 'spot', 'raid', 'research', 'event', 'bonus', 'rocket', 'gbl', 'season'];
+function pogoCat(t) {
+  t = String(t || '');
+  if (t === 'community-day') return 'cday';
+  if (t === 'pokemon-spotlight-hour') return 'spot';
+  if (t === 'bonus-hour') return 'bonus';
+  if (/^(raid-|elite-raids|max-)/.test(t)) return 'raid';
+  if (/research/.test(t) && t !== 'giovanni-special-research') return 'research';
+  if (/rocket|giovanni/.test(t)) return 'rocket';
+  if (t === 'go-battle-league') return 'gbl';
+  if (t === 'season' || t === 'update' || t === 'go-pass') return 'season';
+  return 'event';
+}
+// Times with no zone are local time (the same clock time everywhere), so they're read in the wall's timezone; "...Z" is worldwide (UTC)
+function pogoTime(s, tz) {
+  if (!s) return null;
+  if (/(Z|[+-]\d\d:?\d\d)$/.test(s)) return Date.parse(s) || null;
+  return localToEpoch(String(s).slice(0, 16), tz);
+}
+const pogoImg = u => u && /^https:\/\/(www\.)?leekduck\.com\//.test(u) ? '/pogo-img?u=' + encodeURIComponent(u) : '';
+function pogoFor(p, tz) {
+  if (!pogo.list) return [];
+  const now = Date.now(), until = now + p.days * 86400000, hide = p.hide || [], out = [];
+  for (const ev of pogo.list) {
+    const c = pogoCat(ev.eventType);
+    if (hide.includes(c)) continue;
+    const s = pogoTime(ev.start, tz), e = pogoTime(ev.end, tz);
+    if (!s || !e || e <= now || s > until) continue;
+    const x = ev.extraData || {}, sp = x.spotlight, cd = x.communityday, rb = x.raidbattles || ev.raidbattles, bt = x.breakthrough;
+    let detail = '', pic = '';
+    if (sp && sp.name) { detail = sp.name + (sp.bonus ? '  ·  ' + sp.bonus : ''); pic = sp.image; }
+    else if (cd && cd.spawns && cd.spawns.length) { detail = cd.spawns.map(z => z.name).slice(0, 3).join(', '); pic = cd.spawns[0].image; }
+    else if (rb && rb.bosses && rb.bosses.length) { detail = rb.bosses.map(z => z.name).slice(0, 4).join(', '); pic = rb.bosses[0].image; }
+    else if (bt && bt.name) { detail = bt.name; pic = bt.image; }
+    out.push({ id: ev.eventID, n: ev.name, h: ev.heading || '', c, s, e, d: detail, pic: pogoImg(pic), img: pogoImg(ev.image) });
+  }
+  // what's on now first (ending soonest), then the rest by start
+  out.sort((a, b) => ((a.s <= now) === (b.s <= now) ? (a.s <= now ? a.e - b.e : a.s - b.s) : (a.s <= now ? -1 : 1)));
+  return out.slice(0, 80);
+}
+// Event and Pokémon pictures, fetched once from LeekDuck and served from the hub (smaller load on old iPads and on LeekDuck)
+const POGO_IMG_DIR = path.join(DATA_DIR, 'pogo-img');
+const pogoImgBusy = {};
+async function servePogoImg(res, u) {
+  if (!/^https:\/\/(www\.)?leekduck\.com\/[\w\-./%]+$/.test(u || '')) { res.writeHead(400); return res.end(); }
+  const file = path.join(POGO_IMG_DIR, crypto.createHash('sha1').update(u).digest('hex').slice(0, 20) + '.img');
+  if (!fs.existsSync(file)) {
+    try {
+      if (!pogoImgBusy[file]) pogoImgBusy[file] = fetch(u, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'WarRoomHub/' + APP_VERSION } })
+        .then(r => r.ok ? r.arrayBuffer() : null).then(b => { if (b && b.byteLength < 3e6) { fs.mkdirSync(POGO_IMG_DIR, { recursive: true }); fs.writeFileSync(file, Buffer.from(b)); } })
+        .finally(() => { delete pogoImgBusy[file]; });
+      await pogoImgBusy[file];
+    } catch (e) { /* not available */ }
+  }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    const type = buf[0] === 0x89 ? 'image/png' : buf[0] === 0xff ? 'image/jpeg' : buf.slice(0, 4).toString() === 'RIFF' ? 'image/webp' : 'image/gif';
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' }); res.end(buf);
+  });
+}
+
 // ---------- Alerts (full-screen flash + sound on the iPads) ----------
 let alerts = [];
 function raiseAlert(a) {
@@ -1360,6 +1442,7 @@ function payloadFor(client) {
           if (weatherCache[k] && weatherCache[k].data) weather[k] = weatherCache[k].data;
         }
       }
+      if (p.type === 'pogo') { refreshPogo(); p.events = pogoFor(p, ptz); p.pogoAt = pogo.at; p.pogoError = pogo.list ? '' : (pogo.error || 'loading'); }
       if (p.type === 'weather' && Number.isFinite(+p.lat)) {
         const k = wKey(p.lat, p.lon);
         refreshWeather(p.lat, p.lon);
@@ -1647,6 +1730,10 @@ function cleanPanel(p) {
       if (source === 'youtube') { out.youtube = str(p.youtube, 300); Object.assign(out, parseYouTube(p.youtube)); }
       return out;
     }
+    case 'pogo':
+      return { type: 'pogo', title: str(p.title === undefined ? 'POKÉMON GO EVENTS' : p.title, 40), days: [3, 7, 14].includes(+p.days) ? +p.days : 7,
+        hide: (Array.isArray(p.hide) ? p.hide : ['season']).filter(c => POGO_CATS.includes(c)), hour12: p.hour12 !== false, images: p.images !== false,
+        pageSecs: Math.max(4, Math.min(60, parseInt(p.pageSecs, 10) || 10)), color: color(p.color || 'green') };
     case 'message':
     default:
       return { type: 'message', text: str(p.text, 200), color: color(p.color), blink: !!p.blink };
@@ -2288,6 +2375,7 @@ async function handler(req, res) {
     }
     let am;
     if ((am = p.match(/^\/avatar\/([A-Za-z0-9_]{1,25})$/))) return serveAvatar(res, am[1]);
+    if (p === '/pogo-img') return servePogoImg(res, url.searchParams.get('u'));
     if ((am = p.match(/^\/sounds\/([^/]+)$/))) {
       const f = decodeURIComponent(am[1]);
       if (!soundFileOk(f)) { res.writeHead(404); return res.end(); }

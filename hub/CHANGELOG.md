@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.16.0 — 2026-12-04
+- **Pokémon GO events panel** (add *Pokémon GO events* to any layout): everything on now and coming up in the next 3, 7 or 14 days, from LeekDuck.com. Grouped by day (On now, Today, Tomorrow, then each day), colour-coded by type, with the Pokémon or event picture, the time in the wall's timezone, "ends in…" for running events and "in 1d 3h" for ones about to start, plus the featured Pokémon, Spotlight bonus or raid bosses. Leave out types you don't care about (seasons are left out by default). Pages through by itself if the list doesn't fit.
+
 ## 1.15.0 — 2026-12-04
 - **People**: add people in the admin (People section) with their own PIN. Each signs in at **/me** on the hub's address (phone-friendly) and gets their own page. Mark someone **admin** to give them the whole admin page; tick the screens they **run** to let them change what those screens show. Five wrong PINs locks that name for 5 minutes.
 - **Twitch, per person**: everyone keeps their own channel list showing who's live (avatar, game, title, viewers, how long), checked every 30 seconds. ⭐ a channel for a **full-screen alert with the streamer's picture** when they go live, with their own sound and time on screen, on the screens they choose. Needs free Twitch app keys (Settings → Twitch).
