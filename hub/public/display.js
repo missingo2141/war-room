@@ -671,6 +671,98 @@
     fit: fitDigits
   };
 
+  // --- Pokémon GO events (LeekDuck): what's on now and coming up, grouped by day, paging if it doesn't fit ---
+  var POGO_LABEL = { cday: 'COMMUNITY DAY', spot: 'SPOTLIGHT', raid: 'RAIDS', research: 'RESEARCH', event: 'EVENT', bonus: 'BONUS', rocket: 'ROCKET', gbl: 'GO BATTLE', season: 'SEASON' };
+  function esc(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function pogoClock(ms, h12) {
+    var d = zoned(homeTz(), ms), h = d.getUTCHours(), m = d.getUTCMinutes();
+    if (!h12) return pad2(h) + ':' + pad2(m);
+    return (h % 12 || 12) + (m ? ':' + pad2(m) : '') + (h < 12 ? 'AM' : 'PM');
+  }
+  function pogoDayKey(ms) { var d = zoned(homeTz(), ms); return d.getUTCFullYear() * 400 + d.getUTCMonth() * 32 + d.getUTCDate(); }
+  function pogoDayName(ms, t) {
+    var k = pogoDayKey(ms), today = pogoDayKey(t), d = zoned(homeTz(), ms);
+    if (k === today) return 'TODAY';
+    if (k === pogoDayKey(t + 86400000)) return 'TOMORROW';
+    return DAYS_LONG[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()];
+  }
+  function pogoSpan(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm';
+  }
+  function pogoWhen(ev, t, h12) {
+    if (ev.s <= t) return '<b class="po-on">ON NOW</b> · ends ' + (ev.e - t < 86400000 ? pogoClock(ev.e, h12) + ' (' + pogoSpan(ev.e - t) + ')' : 'in ' + pogoSpan(ev.e - t));
+    var sameDay = pogoDayKey(ev.s) === pogoDayKey(ev.e - 60000), dE = zoned(homeTz(), ev.e);
+    var txt = pogoClock(ev.s, h12) + ' – ' + (sameDay ? pogoClock(ev.e, h12) : DAYS[dE.getUTCDay()] + ' ' + pogoClock(ev.e, h12));
+    if (ev.s - t < 48 * 3600000) txt += ' · <b>in ' + pogoSpan(ev.s - t) + '</b>';
+    return txt;
+  }
+  TYPES.pogo = {
+    build: function (o) {
+      o.el.innerHTML = '<div class="po"><div class="po-head"><span class="po-title"></span><span class="po-page"></span></div><div class="po-list"></div></div>';
+      o.pgList = o.el.querySelector('.po-list'); o.pgPage = 0; o.pgFlip = 0; o.pgSig = '';
+      var c = colorOf(o.cfg.color); o.el.querySelector('.po-title').style.color = c.lit;
+      setTxt(o.el.querySelector('.po-title'), o.cfg.title || '');
+    },
+    render: function (o, t) {
+      var p = o.cfg, list = p.events || [];
+      var sig = JSON.stringify([list.length, list.length && list[0].id, list.length && list[list.length - 1].id, pogoDayKey(t), p.pogoError]);
+      var rebuilt = false;
+      if (sig !== o.pgSig || !o.pgRows) {
+        o.pgSig = sig; rebuilt = true;
+        if (!list.length) { o.pgList.innerHTML = '<div class="po-empty">' + (p.pogoError ? (p.pogoError === 'loading' ? 'Loading events from LeekDuck…' : 'Could not load events: ' + p.pogoError) : 'No events in the next ' + p.days + ' days') + '</div>'; o.pgRows = []; return true; }
+        var html = '', lastGroup = '';
+        for (var i = 0; i < list.length; i++) {
+          var ev = list[i], group = ev.s <= t ? 'ON NOW' : pogoDayName(ev.s, t);
+          if (group !== lastGroup) { html += '<div class="po-day">' + group + '</div>'; lastGroup = group; }
+          var pic = p.images ? (ev.pic || ev.img) : '';
+          html += '<div class="po-row po-' + ev.c + '">' + (pic ? '<div class="po-pic' + (ev.pic ? ' mon' : '') + '" style="background-image:url(' + pic + ')"></div>' : '<div class="po-bar"></div>') +
+            '<div class="po-txt"><div class="po-name">' + esc(ev.n) + '</div><div class="po-when" data-i="' + i + '"></div>' + (ev.d ? '<div class="po-detail">' + esc(ev.d) + '</div>' : '') + '</div>' +
+            '<div class="po-tag">' + (POGO_LABEL[ev.c] || '') + '</div></div>';
+        }
+        o.pgList.innerHTML = html;
+        o.pgRows = o.pgList.children; o.pgPaged = false;
+      }
+      // times tick every second
+      var whens = o.pgList.querySelectorAll('.po-when');
+      for (var k = 0; k < whens.length; k++) { var w = whens[k], e2 = list[+w.getAttribute('data-i')]; if (e2) { var h = pogoWhen(e2, t, p.hour12); if (w.innerHTML !== h) w.innerHTML = h; } }
+      // work the pages out again whenever the space or the rows change (layouts can settle after the first draw)
+      if (!o.pgChecked || t - o.pgChecked > 2000 || rebuilt) {
+        o.pgChecked = t;
+        var key = o.pgList.clientWidth + 'x' + o.pgList.clientHeight + ':' + (o.pgRows ? o.pgRows.length : 0) + ':' + o.el.querySelector('.po').style.fontSize;
+        if (key !== o.pgKey) { o.pgKey = key; pogoPaginate(o); }
+      }
+      // page through if it doesn't all fit
+      if (o.pgPages > 1 && t - o.pgFlip > p.pageSecs * 1000) { o.pgFlip = t; o.pgPage = (o.pgPage + 1) % o.pgPages; pogoShowPage(o); }
+      return rebuilt;
+    },
+    fit: function (o) {
+      var w = o.el.clientWidth, h = o.el.clientHeight;
+      if (!w || !h) return;
+      o.el.querySelector('.po').style.fontSize = Math.max(10, Math.min(w * 0.03, h * 0.042, 30)) + 'px';
+      pogoPaginate(o);
+    }
+  };
+  function pogoPaginate(o) {
+    var rows = o.pgRows || [], avail = o.pgList.clientHeight, page = 0, used = 0, i;
+    for (i = 0; i < rows.length; i++) rows[i].style.display = '';
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i], isDay = r.className === 'po-day';
+      var span = function (j) { return rows[j + 1] ? rows[j + 1].offsetTop - rows[j].offsetTop : rows[j].offsetHeight; }; // includes any spacing
+      var hgt = span(i), need = hgt + (isDay && rows[i + 1] ? span(i + 1) : 0); // keep a day heading with its first event
+      if (used > 0 && used + need > avail) { page++; used = 0; }
+      r.setAttribute('data-page', page); used += hgt;
+    }
+    o.pgPages = page + 1; if (o.pgPage >= o.pgPages) o.pgPage = 0;
+    o.pgFlip = now(); // a full turn on each page, starting now
+    pogoShowPage(o);
+  }
+  function pogoShowPage(o) {
+    var rows = o.pgRows || [];
+    for (var i = 0; i < rows.length; i++) rows[i].style.display = +rows[i].getAttribute('data-page') === o.pgPage ? '' : 'none';
+    setTxt(o.el.querySelector('.po-page'), o.pgPages > 1 ? (o.pgPage + 1) + ' / ' + o.pgPages : '');
+  }
+
   // --- Weather: big temperature with its unit, icon, conditions, high/low, forecast ---
   var WX_ICONS = {
     sun: '<circle cx="32" cy="32" r="11"/><g stroke-linecap="round"><path d="M32 6v8M32 50v8M6 32h8M50 32h8M13.6 13.6l5.7 5.7M44.7 44.7l5.7 5.7M13.6 50.4l5.7-5.7M44.7 19.3l5.7-5.7"/></g>',
