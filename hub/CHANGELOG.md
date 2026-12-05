@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.16.1 — 2026-12-06
+- **Twitch on HTTPS iPads**: Twitch refuses to play on an IP address (the white box). The HTTPS certificate now also covers `<ip-with-dashes>.sslip.io` names, which point back at the hub, and any names you add with `-HttpsName`. Run `install-windows.ps1 -RenewHttps` once to re-issue it with the same authority (no re-trusting on the iPads, PIN and settings kept).
+- **🔒 HTTPS button** on each screen's card moves that iPad to the hub's https name. It checks the address works from that iPad first and stays put if not (the reason goes in the server log). iPads already on https by IP move by themselves. Instead of a white box, the Twitch panel now says what's going on.
+
 ## 1.16.0 — 2026-12-04
 - **Pokémon GO events panel** (add *Pokémon GO events* to any layout): everything on now and coming up in the next 3, 7 or 14 days, from LeekDuck.com. Grouped by day (On now, Today, Tomorrow, then each day), colour-coded by type, with the Pokémon or event picture, the time in the wall's timezone, "ends in…" for running events and "in 1d 3h" for ones about to start, plus the featured Pokémon, Spotlight bonus or raid bosses. Leave out types you don't care about (seasons are left out by default). Pages through by itself if the list doesn't fit.
 

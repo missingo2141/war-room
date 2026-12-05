@@ -148,9 +148,10 @@ Giant clock across all screens · scrolling ticker · bouncing logo · radar swe
   1. Run `.\install-windows.ps1 -Https` on the server. It creates a certificate and opens port 8443.
   2. On each iPad open `http://<server-ip>:8080/warroom-ca.cer` and install the profile (Settings → Profile Downloaded → Install).
   3. Turn on trust for it: Settings → General → About → **Certificate Trust Settings** → *War Room Hub CA*.
-  4. Use `https://<server-ip>:8443/d/N` as that iPad's home-screen address.
+  4. Twitch won't play on an IP address (it shows a white box), only on a **name**. The certificate also covers `<ip-with-dashes>.sslip.io` (e.g. `192-168-0-50.sslip.io`), a free public name that simply points back at that IP, so nothing needs setting up on your network. Press **🔒 HTTPS** on a screen's card in the admin and that iPad checks it can open `https://192-168-0-50.sslip.io:8443` and only then moves there; if it can't, it stays where it is and the server log says why. iPads already on `https://<ip>:8443` move by themselves.
+  5. Got a certificate from before 1.16.1? After updating, run `powershell -ExecutionPolicy Bypass -File C:\WarRoom\install-windows.ps1 -RenewHttps` once. It re-signs the certificate with the same authority (iPads don't need to trust anything again), keeps your PIN and settings, and restarts the hub. Add your own names with `-HttpsName wall.mydomain.com` if you like.
 
-  This setup is untested on real iPads. If Twitch rejects an IP address as the page's domain, use the server's name instead (`https://SERVERNAME:8443/…`).
+  If the sslip.io name won't resolve (some routers block public names that point at local addresses, called DNS rebinding protection), allow `sslip.io` in the router, or use your own name with `-HttpsName`.
 
 ## Files
 

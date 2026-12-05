@@ -15,6 +15,7 @@
     .\install-windows.ps1 -SharePhotos         # also share the photos folder on the network
     .\install-windows.ps1 -AutoUpdate          # check GitHub for updates every night at 4:10am
     .\install-windows.ps1 -Https               # also serve https:// on port 8443 (needed for Twitch)
+    .\install-windows.ps1 -RenewHttps          # just refresh the HTTPS certificate (adds new names), keep everything else
     .\install-windows.ps1 -Ffmpeg              # install ffmpeg (needed for X1/H2 printer and RTSP cameras)
     .\install-windows.ps1 -Repo you/your-repo  # where updates come from (default missingo2141/war-room)
     .\install-windows.ps1 -Uninstall
@@ -32,6 +33,8 @@ param(
   [switch]$Https,
   [switch]$Ffmpeg,
   [int]$HttpsPort = 8443,
+  [string[]]$HttpsName = @(),   # extra names for the HTTPS certificate, e.g. wall.example.com
+  [switch]$RenewHttps,          # only (re)issue the HTTPS certificate and restart the hub; nothing else changes
   [switch]$Uninstall
 )
 
@@ -60,6 +63,66 @@ function Stop-Hub {
   Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
     ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 1
+}
+
+# ---------- HTTPS certificate (Twitch only plays on https pages, and only on a NAME, not an IP address) ----------
+# A small private certificate authority (kept in this server's certificate store) signs a certificate for this
+# server's name, its IP addresses and "<ip-with-dashes>.sslip.io" names, which point back at those IP addresses so
+# Twitch accepts them. Each iPad trusts the authority once; re-issuing the certificate later needs nothing on the iPads.
+function Set-HubCert {
+  $pfxFile = "$InstallDir\data\https.pfx"; $caFile = "$InstallDir\data\warroom-ca.cer"
+  New-Item -ItemType Directory -Force -Path "$InstallDir\data" | Out-Null
+  $ipList = @((Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' }).IPAddress)
+  $names = @($env:COMPUTERNAME, "$($env:COMPUTERNAME.ToLower()).local") + ($ipList | ForEach-Object { ($_ -replace '\.', '-') + '.sslip.io' }) + $HttpsName |
+    Where-Object { $_ } | Select-Object -Unique
+  $need = -not (Test-Path $pfxFile)
+  if (-not $need) {
+    try {
+      $cur = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfxFile, 'warroom')
+      $sanText = (($cur.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' }) | ForEach-Object { $_.Format($false) }) -join ' '
+      $missing = @($names | Where-Object { $sanText -notlike "*=$_*" })
+      $need = $missing.Count -gt 0 -or $cur.NotAfter -lt (Get-Date).AddDays(30)
+      if ($need) { Say "HTTPS certificate is missing: $($missing -join ', ')" Yellow }
+    } catch { $need = $true }
+  }
+  if (-not $need) { Say 'HTTPS certificate already covers every name' Green; Set-Content "$InstallDir\data\https-names.txt" ($names -join "`r`n"); return }
+  # reuse the authority the iPads already trust; only make a new one if it's gone
+  $ca = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq 'CN=War Room Hub CA' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) } |
+    Sort-Object NotAfter -Descending | Select-Object -First 1
+  if (-not $ca) {
+    Say 'Creating a new certificate authority (each iPad will need to trust it once)' Yellow
+    $ca = New-SelfSignedCertificate -Subject 'CN=War Room Hub CA' -FriendlyName 'War Room Hub CA' `
+      -KeyUsage CertSign, CRLSign, DigitalSignature -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256 `
+      -NotAfter (Get-Date).AddYears(10) -CertStoreLocation Cert:\LocalMachine\My `
+      -TextExtension @('2.5.29.19={critical}{text}ca=1&pathlength=0')
+    Export-Certificate -Cert $ca -FilePath $caFile -Type CERT | Out-Null
+  } else { Say 'Using the existing certificate authority (the iPads already trust it)' }
+  $san = ($names | ForEach-Object { "DNS=$_" }) + ($ipList | ForEach-Object { "IPAddress=$_" })
+  # iOS rules for server certificates: names in SAN, serverAuth EKU, at most 825 days
+  $leaf = New-SelfSignedCertificate -Subject "CN=$env:COMPUTERNAME" -Signer $ca -FriendlyName 'War Room Hub' `
+    -KeyUsage DigitalSignature, KeyEncipherment -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256 `
+    -NotAfter (Get-Date).AddDays(800) -CertStoreLocation Cert:\LocalMachine\My `
+    -TextExtension @("2.5.29.17={text}$($san -join '&')", '2.5.29.37={text}1.3.6.1.5.5.7.3.1')
+  if (-not (Test-Path $caFile)) { Export-Certificate -Cert $ca -FilePath $caFile -Type CERT | Out-Null }
+  $pw = ConvertTo-SecureString 'warroom' -AsPlainText -Force
+  # Node (OpenSSL 3) can't read the old TripleDES/RC2 PFX encryption, so ask for AES256 (Server 2019+ / Windows 10 1709+)
+  try { Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain -CryptoAlgorithmOption AES256_SHA256 -Force -ErrorAction Stop | Out-Null }
+  catch { Say 'This Windows cannot write AES256 certificate files; using the older format (HTTPS may not start on newer Node versions)' Yellow
+          Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain -Force | Out-Null }
+  Set-Content "$InstallDir\data\https-names.txt" ($names -join "`r`n")
+  Say "HTTPS certificate covers: $($names -join ', ')" Green
+}
+
+if ($RenewHttps) {
+  Set-HubCert
+  Say 'Restarting the hub'
+  Stop-Hub
+  Start-ScheduledTask -TaskName $TaskName
+  $ip0 = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+  Write-Host ''
+  Write-Host "  Twitch-ready address: https://$($ip0 -replace '\.', '-').sslip.io:$HttpsPort/d/1" -ForegroundColor Green
+  Write-Host '  In the admin, press  HTTPS  on a screen to move it there (it checks first, so nothing goes dark).'
+  exit 0
 }
 
 # ---------- Uninstall ----------
@@ -195,29 +258,8 @@ if ((Test-Path $log) -and (Get-Item $log).Length -gt 5MB) { Remove-Item $log }
 # ---------- Optional HTTPS (Twitch only plays on https pages) ----------
 # A small private certificate authority signs a certificate for this server's
 # name and IP addresses. Each iPad installs and trusts the authority once.
-$pfxFile = "$InstallDir\data\https.pfx"; $caFile = "$InstallDir\data\warroom-ca.cer"
-if ($Https -and -not (Test-Path $pfxFile)) {
-  Say 'Creating HTTPS certificates'
-  $ca = New-SelfSignedCertificate -Subject 'CN=War Room Hub CA' -FriendlyName 'War Room Hub CA' `
-    -KeyUsage CertSign, CRLSign, DigitalSignature -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256 `
-    -NotAfter (Get-Date).AddYears(10) -CertStoreLocation Cert:\LocalMachine\My `
-    -TextExtension @('2.5.29.19={critical}{text}ca=1&pathlength=0')
-  $ipList = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' }).IPAddress
-  $san = @("DNS=$env:COMPUTERNAME", "DNS=$($env:COMPUTERNAME.ToLower()).local") + ($ipList | ForEach-Object { "IPAddress=$_" })
-  # iOS rules for server certificates: names in SAN, serverAuth EKU, at most 825 days
-  $leaf = New-SelfSignedCertificate -Subject "CN=$env:COMPUTERNAME" -Signer $ca -FriendlyName 'War Room Hub' `
-    -KeyUsage DigitalSignature, KeyEncipherment -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256 `
-    -NotAfter (Get-Date).AddDays(800) -CertStoreLocation Cert:\LocalMachine\My `
-    -TextExtension @("2.5.29.17={text}$($san -join '&')", '2.5.29.37={text}1.3.6.1.5.5.7.3.1')
-  Export-Certificate -Cert $ca -FilePath $caFile -Type CERT | Out-Null
-  $pw = ConvertTo-SecureString 'warroom' -AsPlainText -Force
-  # Node (OpenSSL 3) can't read the old TripleDES/RC2 PFX encryption, so ask for AES256 (Server 2019+ / Windows 10 1709+)
-  try { Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain -CryptoAlgorithmOption AES256_SHA256 -ErrorAction Stop | Out-Null }
-  catch { Say 'This Windows cannot write AES256 certificate files; using the older format (HTTPS may not start on newer Node versions)' Yellow
-          Export-PfxCertificate -Cert $leaf -FilePath $pfxFile -Password $pw -ChainOption BuildChain | Out-Null }
-  Say "HTTPS certificate covers: $($san -join ', ')" Green
-}
-$HttpsOn = Test-Path $pfxFile
+if ($Https) { Set-HubCert }
+$HttpsOn = Test-Path "$InstallDir\data\https.pfx"
 
 # Lock the folder down (the PIN is stored in start.cmd)
 icacls $InstallDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
