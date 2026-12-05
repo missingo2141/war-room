@@ -1474,6 +1474,7 @@ function payloadFor(client) {
     appVersion: APP_VERSION,
     serverNow: Date.now(),
     defaultTz: tz,
+    https: httpsInfo,
     display: { id: display.id, name: display.name, sleep: !!display.sleep, muted: !!display.muted, volume: display.volume == null ? 80 : display.volume },
     dailyRefresh: !!state.settings.dailyRefresh,
     layout, timers, lists, weather, alarm,
@@ -2093,7 +2094,7 @@ async function api(req, res, parts) {
       delete state.wall.cells[d.id];
       return done();
     }
-    if (method === 'POST' && d && (action === 'identify' || action === 'reload')) {
+    if (method === 'POST' && d && (action === 'identify' || action === 'reload' || action === 'gohttps')) {
       clientsFor(d.id).forEach(c => send(c, action, { name: d.name, id: d.id }));
       return json(res, 200, { ok: true, sent: clientsFor(d.id).length });
     }
@@ -2365,7 +2366,7 @@ async function handler(req, res) {
 
   try {
     if (p === '/') { res.writeHead(302, { Location: '/admin' }); return res.end(); }
-    if (p === '/ping') return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, startedAt: STARTED_AT, serverNow: Date.now() });
+    if (p === '/ping') { res.setHeader('Access-Control-Allow-Origin', '*'); return json(res, 200, { ok: true, version: VERSION, appVersion: APP_VERSION, startedAt: STARTED_AT, serverNow: Date.now() }); }
     if (p === '/admin' || p === '/admin/') return serveFile(res, 'admin.html');
     if (p === '/me' || p === '/me/') return serveFile(res, 'me.html');
     if (parts[1] === 'api' && parts[2] === 'me') {
@@ -2519,7 +2520,10 @@ if (fs.existsSync(PFX)) {
     const secure = require('https').createServer({ pfx: fs.readFileSync(PFX), passphrase: process.env.HTTPS_PASSPHRASE || 'warroom' }, handler);
     secure.keepAliveTimeout = 65000; secure.requestTimeout = 0;
     secure.listen(HTTPS_PORT, HOST, () => console.log(`  https:    https://<this-machine>:${HTTPS_PORT}/d/1 (for Twitch)`));
-    httpsInfo = { port: HTTPS_PORT };
+    let names = [];
+    try { names = fs.readFileSync(path.join(DATA_DIR, 'https-names.txt'), 'utf8').split(/\r?\n/).map(x => x.trim()).filter(Boolean); } catch (e) { /* older certificate */ }
+    httpsInfo = { port: HTTPS_PORT, names };
+    if (names.some(n => /\.sslip\.io$/.test(n))) console.log(`  twitch:   https://${names.find(n => /\.sslip\.io$/.test(n))}:${HTTPS_PORT}/d/1`);
   } catch (e) {
     console.log('[https] could not start:', e.message);
     if (/unsupported|mac verify|pkcs12/i.test(e.message)) console.log('[https] the certificate file is in an old format: delete data\\https.pfx and run install-windows.ps1 -Https again');

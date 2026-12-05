@@ -458,6 +458,7 @@ function renderDisplays(){
         <button class="small" onclick="playOn(['${esc(d.id)}'])">▶ Play…</button>
         <button class="small" onclick="customise('${esc(d.id)}')">Customise…</button>
         <button class="small" onclick="editShuffle('${esc(d.id)}')">🔁 Rotate…</button>
+        ${S.https && S.https.names && S.https.names.length ? `<button class="small" title="Move this iPad to the hub's https name (needed for Twitch). It checks first and stays put if it can't." onclick="act('POST','displays/${esc(d.id)}/gohttps',null,'Asked ${esc(d.name || d.id)} to move — watch the server log')">🔒 HTTPS</button>` : ''}
         ${sh.enabled ? `<button class="small" onclick="act('POST','displays/${esc(d.id)}/next')">Next ›</button>` : ''}
         <button class="small" onclick="act('POST','displays/${esc(d.id)}/identify',null,'Showing ID on screen')">Identify</button>
         <button class="small" onclick="act('POST','displays/${esc(d.id)}/reload',null,'Reloading')">Reload</button>

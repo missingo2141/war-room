@@ -1202,7 +1202,11 @@
       }
       if (p.source === 'twitch') {
         if (!p.channel) return mediaMsg(o, 'ENTER A TWITCH CHANNEL IN THE ADMIN');
-        if (location.protocol !== 'https:') return mediaMsg(o, 'TWITCH ONLY PLAYS ON HTTPS - OPEN THIS IPAD ON THE https:// ADDRESS (SEE README)');
+        if (location.protocol !== 'https:') return mediaMsg(o, 'TWITCH ONLY PLAYS ON HTTPS - PRESS HTTPS ON THIS SCREEN IN THE ADMIN');
+        if (isIpHost(location.hostname)) { // Twitch refuses to play on a bare IP address: move to this hub's name if it can
+          goHttpsName(true);
+          return mediaMsg(o, 'TWITCH NEEDS A NAME, NOT AN IP ADDRESS - MOVING THIS SCREEN TO ITS HTTPS NAME\u2026');
+        }
         o.twMuted = !mediaWantsSound(o) || !soundUnlocked;
         o.slot.innerHTML = '<iframe class="md-frame" allow="autoplay; fullscreen" allowfullscreen src="https://player.twitch.tv/?channel=' + encodeURIComponent(p.channel) +
           '&parent=' + encodeURIComponent(location.hostname) + '&autoplay=true&muted=' + o.twMuted + '"></iframe>';
@@ -2304,6 +2308,34 @@
   }
   // Never reload unless the server is definitely there.
   var reloading = false;
+  // ---------- Move this screen to the hub's HTTPS name (Twitch won't play on an IP address) ----------
+  // It first asks the https address for /ping from this iPad: that only works if this iPad trusts the hub's
+  // certificate and the name resolves here, so it never moves somewhere it can't load.
+  function isIpHost(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.indexOf(':') >= 0; }
+  var httpsTried = 0;
+  function httpsTarget() {
+    var hs = cfg && cfg.https, names = (hs && hs.names) || [], h = location.hostname, want = h.replace(/\./g, '-') + '.sslip.io';
+    if (!hs) return '';
+    for (var i = 0; i < names.length; i++) if (names[i] === want) return 'https://' + want + ':' + hs.port;
+    for (var j = 0; j < names.length; j++) if (/\.[a-z]{2,}$/i.test(names[j]) && !/\.local$/i.test(names[j]) && names[j].indexOf('sslip.io') < 0) return 'https://' + names[j] + ':' + hs.port;
+    return '';
+  }
+  function goHttpsName(auto) {
+    var target = httpsTarget();
+    if (!target) { if (!auto) report('HTTPS: the hub has no name for its certificate yet - run install-windows.ps1 -RenewHttps on the server'); return; }
+    if (location.protocol + '//' + location.host === target) return;
+    if (auto && Date.now() - httpsTried < 10 * 60000) return;
+    httpsTried = Date.now();
+    var x = new XMLHttpRequest();
+    x.open('GET', target + '/ping?_=' + Date.now(), true); x.timeout = 8000;
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      if (x.status === 200) { report('HTTPS: moving to ' + target + location.pathname, true); setTimeout(function () { location.replace(target + location.pathname); }, 600); }
+      else report('HTTPS: could not reach ' + target + ' from this iPad (does it trust the hub certificate, and does the name work on this network?) - staying on ' + location.host);
+    };
+    try { x.send(); } catch (e) { report('HTTPS: ' + e.message); }
+  }
+
   // Before reloading, make sure (1) the hub answers and (2) the code we'd reload into actually
   // compiles on THIS iPad's Safari. If it doesn't, stay on the working page and report it,
   // rather than reloading into a page that can't run (which would need someone to touch the iPad).
@@ -2329,11 +2361,11 @@
     reloading = false; refusedAt = Date.now();
     report('The new ' + file + " won't run on this iPad, so it is staying on the current version: " + msg);
   }
-  function report(msg) {
+  function report(msg, info) {
     try {
       var x = new XMLHttpRequest();
       x.open('POST', '/api/public/jserror', true); x.setRequestHeader('Content-Type', 'application/json');
-      x.send(JSON.stringify({ path: location.pathname, msg: String(msg).slice(0, 300), src: 'display.js', line: 0 }));
+      x.send(JSON.stringify({ path: location.pathname, msg: String(msg).slice(0, 300), src: 'display.js', line: 0, info: info ? 1 : 0 }));
     } catch (e) { /* ignore */ }
   }
   function updateClock(serverNow) {
@@ -2363,6 +2395,8 @@
       toggleClass(body, 'sleeping', !!disp.sleep);
       if (wasSleeping !== !!disp.sleep) mediaVisibility();
       addClass(body, 'ready');
+      // already on https but by IP address: Twitch can't play here, so move to the hub's name (checks first)
+      if (location.protocol === 'https:' && isIpHost(location.hostname)) setTimeout(function () { goHttpsName(true); }, 3000);
       if (rebuild) build(); else tick();
       updateSaver();
       document.title = (data.display && data.display.name) || 'War Room';
@@ -2371,6 +2405,8 @@
       if (data.tzOffsets) for (var z in data.tzOffsets) serverTz[z] = data.tzOffsets[z];
     } else if (evName === 'identify') {
       identify(data);
+    } else if (evName === 'gohttps') {
+      goHttpsName(false);
     } else if (evName === 'reload') {
       safeReload();
     } else if (evName === 'testsound') {
@@ -2399,7 +2435,7 @@
     reportedSound = false; // tell the (possibly restarted) server our sound state again
     es = new EventSource(url);
     lastMsg = Date.now();
-    each(['config', 'ping', 'identify', 'reload', 'testsound'], function (name) {
+    each(['config', 'ping', 'identify', 'reload', 'testsound', 'gohttps'], function (name) {
       es.addEventListener(name, function (e) { handle(name, e.data); }, false);
     });
     es.onerror = function () {
