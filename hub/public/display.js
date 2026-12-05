@@ -1203,9 +1203,9 @@
       if (p.source === 'twitch') {
         if (!p.channel) return mediaMsg(o, 'ENTER A TWITCH CHANNEL IN THE ADMIN');
         if (location.protocol !== 'https:') return mediaMsg(o, 'TWITCH ONLY PLAYS ON HTTPS - PRESS HTTPS ON THIS SCREEN IN THE ADMIN');
-        if (isIpHost(location.hostname)) { // Twitch refuses to play on a bare IP address: move to this hub's name if it can
+        if (!twitchHostOk(location.hostname)) { // Twitch refuses IP addresses and local names: move to this hub's sslip.io name if it can
           goHttpsName(true);
-          return mediaMsg(o, 'TWITCH NEEDS A NAME, NOT AN IP ADDRESS - MOVING THIS SCREEN TO ITS HTTPS NAME\u2026');
+          return mediaMsg(o, 'TWITCH WON\u2019T PLAY ON THIS ADDRESS - MOVING THIS SCREEN TO THE HUB\u2019S HTTPS NAME\u2026');
         }
         o.twMuted = !mediaWantsSound(o) || !soundUnlocked;
         o.slot.innerHTML = '<iframe class="md-frame" allow="autoplay; fullscreen" allowfullscreen src="https://player.twitch.tv/?channel=' + encodeURIComponent(p.channel) +
@@ -2311,18 +2311,21 @@
   // ---------- Move this screen to the hub's HTTPS name (Twitch won't play on an IP address) ----------
   // It first asks the https address for /ping from this iPad: that only works if this iPad trusts the hub's
   // certificate and the name resolves here, so it never moves somewhere it can't load.
+  function twitchHostOk(h) { return !isIpHost(h) && /\.[a-z]{2,}$/i.test(h) && !/\.local$/i.test(h); }
   function isIpHost(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.indexOf(':') >= 0; }
   var httpsTried = 0;
   function httpsTarget() {
-    var hs = cfg && cfg.https, names = (hs && hs.names) || [], h = location.hostname, want = h.replace(/\./g, '-') + '.sslip.io';
-    if (!hs) return '';
-    for (var i = 0; i < names.length; i++) if (names[i] === want) return 'https://' + want + ':' + hs.port;
-    for (var j = 0; j < names.length; j++) if (/\.[a-z]{2,}$/i.test(names[j]) && !/\.local$/i.test(names[j]) && names[j].indexOf('sslip.io') < 0) return 'https://' + names[j] + ':' + hs.port;
+    var hs = cfg && cfg.https, names = (hs && hs.names) || [], h = location.hostname, want = h.replace(/\./g, '-') + '.sslip.io', i;
+    if (!hs || !names.length) return '';
+    var url = function (n) { return 'https://' + n + ':' + hs.port; };
+    for (i = 0; i < names.length; i++) if (names[i] === want) return url(want);          // same IP, as a name
+    for (i = 0; i < names.length; i++) if (/\.sslip\.io$/i.test(names[i])) return url(names[i]); // opened by server name (e.g. homer.local): use the hub's IP name
+    for (i = 0; i < names.length; i++) if (/\.[a-z]{2,}$/i.test(names[i]) && !/\.local$/i.test(names[i])) return url(names[i]); // a name added with -HttpsName
     return '';
   }
   function goHttpsName(auto) {
     var target = httpsTarget();
-    if (!target) { if (!auto) report('HTTPS: the hub has no name for its certificate yet - run install-windows.ps1 -RenewHttps on the server'); return; }
+    if (!target) { if (!auto) report('HTTPS: no usable name for ' + location.host + ' (hub names: ' + (((cfg && cfg.https && cfg.https.names) || []).join(', ') || 'none - run install-windows.ps1 -RenewHttps') + ')'); return; }
     if (location.protocol + '//' + location.host === target) return;
     if (auto && Date.now() - httpsTried < 10 * 60000) return;
     httpsTried = Date.now();
@@ -2396,7 +2399,7 @@
       if (wasSleeping !== !!disp.sleep) mediaVisibility();
       addClass(body, 'ready');
       // already on https but by IP address: Twitch can't play here, so move to the hub's name (checks first)
-      if (location.protocol === 'https:' && isIpHost(location.hostname)) setTimeout(function () { goHttpsName(true); }, 3000);
+      if (location.protocol === 'https:' && !twitchHostOk(location.hostname)) setTimeout(function () { goHttpsName(true); }, 3000);
       if (rebuild) build(); else tick();
       updateSaver();
       document.title = (data.display && data.display.name) || 'War Room';

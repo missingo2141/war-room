@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.16.2 — 2026-12-06
+- **🔒 HTTPS** now works on iPads opened by the server's name (`homer`, `homer.local`) as well as by IP: they move to the hub's `sslip.io` name too. Twitch won't play on those local names either. If it can't move, the log now shows the address it was on and the names the hub has.
+
 ## 1.16.1 — 2026-12-06
 - **Twitch on HTTPS iPads**: Twitch refuses to play on an IP address (the white box). The HTTPS certificate now also covers `<ip-with-dashes>.sslip.io` names, which point back at the hub, and any names you add with `-HttpsName`. Run `install-windows.ps1 -RenewHttps` once to re-issue it with the same authority (no re-trusting on the iPads, PIN and settings kept).
 - **🔒 HTTPS button** on each screen's card moves that iPad to the hub's https name. It checks the address works from that iPad first and stays put if not (the reason goes in the server log). iPads already on https by IP move by themselves. Instead of a white box, the Twitch panel now says what's going on.
