@@ -2323,6 +2323,33 @@
     for (i = 0; i < names.length; i++) if (/\.[a-z]{2,}$/i.test(names[i]) && !/\.local$/i.test(names[i])) return url(names[i]); // a name added with -HttpsName
     return '';
   }
+  // Work out WHY the https name didn't open, without touching the iPad:
+  //  A) http://<name>:8080/ping  -> does the name resolve on this network?
+  //  B) https://<hub ip>:8443/ping -> is port 8443 reachable and the certificate trusted?
+  function probe(url, cb) {
+    var x = new XMLHttpRequest(), done = false;
+    var fin = function (ok) { if (!done) { done = true; cb(ok); } };
+    try { x.open('GET', url + '/ping?_=' + Date.now(), true); x.timeout = 8000; } catch (e) { return fin(false); }
+    x.onreadystatechange = function () { if (x.readyState === 4) fin(x.status === 200); };
+    x.ontimeout = function () { fin(false); };
+    try { x.send(); } catch (e2) { fin(false); }
+  }
+  function httpsDiagnose(target) {
+    var m = /^https:\/\/([^:\/]+):(\d+)/.exec(target), name = m[1], hport = m[2];
+    var ipm = /^(\d+)-(\d+)-(\d+)-(\d+)\.sslip\.io$/.exec(name), ip = ipm ? ipm.slice(1).join('.') : '';
+    var webPort = location.protocol === 'http:' ? (location.port || '80') : '8080';
+    probe('http://' + name + ':' + webPort, function (dnsOk) {
+      if (!ip) return report('HTTPS: could not reach ' + target + ' (name works on this network: ' + (dnsOk ? 'yes' : 'NO') + ') - staying on ' + location.host);
+      probe('https://' + ip + ':' + hport, function (tlsOk) {
+        var why = !dnsOk && tlsOk ? 'this network will not look up ' + name + ' (router/DNS blocks sslip.io names pointing at local addresses - allow sslip.io as a DNS rebind exception, or use -HttpsName)'
+          : dnsOk && !tlsOk ? 'the name works, but https on port ' + hport + ' fails: this iPad does not trust the War Room Hub CA (Settings > General > About > Certificate Trust Settings) or port ' + hport + ' is blocked'
+          : !dnsOk && !tlsOk ? 'BOTH the name lookup and https://' + ip + ':' + hport + ' fail (DNS blocked AND certificate not trusted / port blocked)'
+          : 'the name and https by IP both work separately - try the HTTPS button again';
+        report('HTTPS check from ' + location.host + ': ' + why + ' - staying put');
+      });
+    });
+  }
+
   function goHttpsName(auto) {
     var target = httpsTarget();
     if (!target) { if (!auto) report('HTTPS: no usable name for ' + location.host + ' (hub names: ' + (((cfg && cfg.https && cfg.https.names) || []).join(', ') || 'none - run install-windows.ps1 -RenewHttps') + ')'); return; }
@@ -2334,7 +2361,7 @@
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
       if (x.status === 200) { report('HTTPS: moving to ' + target + location.pathname, true); setTimeout(function () { location.replace(target + location.pathname); }, 600); }
-      else report('HTTPS: could not reach ' + target + ' from this iPad (does it trust the hub certificate, and does the name work on this network?) - staying on ' + location.host);
+      else httpsDiagnose(target);
     };
     try { x.send(); } catch (e) { report('HTTPS: ' + e.message); }
   }

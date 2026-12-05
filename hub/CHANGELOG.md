@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.16.3 — 2026-12-06
+- **🔒 HTTPS explains itself**: if a screen can't move, it tests the name lookup and https by IP separately and the log says which is the problem (router blocking sslip.io names, or the iPad not trusting the certificate / port blocked).
+
 ## 1.16.2 — 2026-12-06
 - **🔒 HTTPS** now works on iPads opened by the server's name (`homer`, `homer.local`) as well as by IP: they move to the hub's `sslip.io` name too. Twitch won't play on those local names either. If it can't move, the log now shows the address it was on and the names the hub has.
 
