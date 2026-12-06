@@ -7,3 +7,4 @@ exclude:
   - Procfile
   - "*.json"
   - node_modules
+  - ios
