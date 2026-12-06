@@ -33,6 +33,9 @@ Then open `http://<server-ip>:8080/admin`.
 ## Pokémon GO events
 Add the **Pokémon GO events** panel to a layout. Event data comes from LeekDuck.com through the community ScrapedDuck feed; the hub fetches it every couple of hours and keeps a copy, and caches the pictures. Event times are local (a 2pm Community Day is 2pm on the wall's clock) except worldwide events, which are converted from UTC.
 
+## iPhone app
+There's a companion iPhone app in [`ios/`](../ios/README.md): run the wall, upload photos to albums in bulk, private/shared notes, the task lists, reminders, and alerts from the wall on your phone (through the free ntfy app). It works offline and syncs when it's back on the home Wi-Fi. Build it with Xcode on a Mac; the README there has the steps.
+
 ## People and Twitch alerts
 Admin → **People**: add each person with a PIN. They open `http://<hub>:8080/me` on their phone, pick their name and enter their PIN.
 - **Twitch**: add channels, ⭐ the ones you want full-screen alerts for, pick the sound (or upload your own) and which screens. First the admin adds free Twitch app keys: dev.twitch.tv/console/apps → Register Your Application (OAuth Redirect URL `http://localhost`, category Other, Confidential) → copy the Client ID and a New Secret into Settings → Twitch.

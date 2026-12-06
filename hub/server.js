@@ -119,6 +119,7 @@ function defaultState() {
     cameras: [],
     streams: [],
     users: [],
+    reminders: [],
     // 2 across x 3 down; iPads 1-6 numbered left to right, top to bottom
     wall: { cols: 2, rows: 3, orientation: 'landscape', gap: 0.15, cells: { 1: [0, 0], 2: [1, 0], 3: [0, 1], 4: [1, 1], 5: [0, 2], 6: [1, 2] } },
     screensaver: { active: false, mode: 'cycle', text: 'WAR ROOM', color: 'red', speed: 1, startedAt: 0, endAt: 0,
@@ -166,6 +167,7 @@ function loadState() {
     for (const l of state.layouts) l.panels = l.panels.map(p => cleanPanel(p));
     state.schema = 4;
   }
+  if (!Array.isArray(state.reminders)) state.reminders = [];
   saveState();
 }
 let saveTimer = null;
@@ -565,7 +567,8 @@ function cookies(req) {
   return out;
 }
 function currentUser(req) {
-  const tok = cookies(req).wr_user || req.headers['x-user'];
+  const auth = String(req.headers.authorization || ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const tok = cookies(req).wr_user || req.headers['x-user'] || bearer;
   const s = tok && sessions[tok];
   if (!s || s.exp < Date.now()) return null;
   return byId(state.users, s.userId) || null;
@@ -655,6 +658,8 @@ function announceLive(login, s, onlyUser) {
     const scr = (u.alertScreens || []).slice().sort(), key = scr.join(',');
     if (!groups[key]) groups[key] = { displays: scr, sound: c.sound, seconds: c.seconds };
   }
+  notifyPeople('twitch', { title: '🟣 ' + (who.name || login) + ' is live', text: (s.game ? s.game + ' · ' : '') + (s.title || ''), priority: 3, tags: 'tv', click: 'https://twitch.tv/' + login },
+    u => (!onlyUser || u.id === onlyUser) && (u.twitch || []).some(x => x.login === login && x.star));
   for (const [key, g] of Object.entries(groups)) {
     raiseAlert({ title: who.name || login, sub: 'IS LIVE' + (s.game ? '  ·  ' + s.game : '') + (s.title ? '  ·  ' + s.title.slice(0, 70) : ''),
       color: 'purple', sound: g.sound, displays: g.displays, until: Date.now() + g.seconds * 1000, image: '/avatar/' + login,
@@ -696,7 +701,7 @@ async function serveAvatar(res, login) {
 // ---------- The /api/me endpoints: what a signed-in person can do ----------
 async function meApi(req, res, parts, user) {
   const kind = parts[2] || '', method = req.method, now = Date.now();
-  const body = method === 'GET' ? {} : await readBody(req).catch(() => ({})) || {};
+  const body = method === 'GET' || kind === 'photos' || kind === 'sound' ? {} : await readBody(req).catch(() => ({})) || {};
   const done = (extra) => { saveState(); broadcast(); return json(res, 200, Object.assign({ ok: true }, extra || {})); };
   const canRun = id => user.admin || (user.screens || []).includes(id); // screens assigned to them
   if (!kind && method === 'GET') {
@@ -752,6 +757,7 @@ async function meApi(req, res, parts, user) {
     if (body.layoutId && byId(state.layouts, body.layoutId)) { d.layoutId = String(body.layoutId); delete d.cast; if (d.shuffle) d.shuffle.enabled = false; }
     return done();
   }
+  if (APP_KINDS.includes(kind)) return appApi(req, res, parts, user, body, done);
   if (kind === 'sound' && method === 'POST') { // upload a sound (raw body; ?name=bell.mp3)
     const name = String(new URL(req.url, 'http://x').searchParams.get('name') || '').replace(/[^\w .-]/g, '').trim().slice(0, 60);
     if (!SOUND_EXT[path.extname(name).toLowerCase()]) return json(res, 400, { error: 'Use an MP3, WAV or M4A file' });
@@ -763,6 +769,233 @@ async function meApi(req, res, parts, user) {
     console.log(`[people] ${user.name} added the sound ${name}`);
     return json(res, 200, { ok: true, sound: 'file:' + name });
   }
+  return json(res, 404, { error: 'Not found' });
+}
+
+
+// ---------- iPhone app: notes, tasks, photos, reminders, timers and phone alerts (ntfy) ----------
+// The app signs in like /me (name + PIN) and sends the token as "Authorization: Bearer <token>".
+// It keeps its own copy of everything and syncs whenever it can reach the hub, so edits made away from
+// home are sent when the phone is back on the home Wi-Fi. Notes use "newest edit wins" (updatedAt).
+const APP_KINDS = ['sync', 'notes', 'tasks', 'photos', 'reminders', 'ntfy', 'message', 'timers', 'alerts'];
+const NOTES_FILE = path.join(DATA_DIR, 'notes.json');
+let notes = [];
+try { notes = JSON.parse(fs.readFileSync(NOTES_FILE, 'utf8')).notes || []; } catch (e) { notes = []; }
+let notesTimer = null;
+const saveNotes = () => { clearTimeout(notesTimer); notesTimer = setTimeout(() => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(NOTES_FILE + '.tmp', JSON.stringify({ notes })); fs.renameSync(NOTES_FILE + '.tmp', NOTES_FILE); } catch (e) { console.log('[notes] could not save:', e.message); } }, 300); };
+const cleanId = v => String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+const NTFY_EVENTS = ['alarms', 'timers', 'reminders', 'twitch', 'messages', 'hub'];
+function ntfyOf(u) {
+  const n = u.ntfy || {};
+  const on = {}; for (const k of NTFY_EVENTS) on[k] = !n.on || n.on[k] !== false;
+  return { server: n.server || 'https://ntfy.sh', topic: n.topic || '', on };
+}
+function notePublic(n) {
+  const o = byId(state.users, n.owner);
+  return { id: n.id, owner: n.owner, ownerName: o ? o.name : '?', title: n.title, body: n.body, shared: !!n.shared, pinned: !!n.pinned, updatedAt: n.updatedAt, deleted: !!n.deleted };
+}
+function albumList() { return Object.keys(photoIndex.albums).map(a => ({ name: a, count: photoIndex.albums[a].length })); }
+
+// ntfy: one small HTTP POST per message to <server>/<topic>; the ntfy app on the phone shows it, even when our app is closed
+const hdr = v => /^[\x20-\x7e]*$/.test(v) ? v : '=?UTF-8?B?' + Buffer.from(v, 'utf8').toString('base64') + '?=';
+async function ntfySend(u, msg) {
+  const n = ntfyOf(u);
+  if (!n.topic) return { ok: false, error: 'No ntfy topic set' };
+  try {
+    const r = await fetch(n.server.replace(/\/+$/, '') + '/' + encodeURIComponent(n.topic), { method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: Object.assign({ Title: hdr(str(msg.title || 'War Room', 120)), Priority: String(msg.priority || 3), Tags: msg.tags || 'bell' }, msg.click ? { Click: msg.click } : {}),
+      body: str(msg.text || '', 2000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return { ok: true };
+  } catch (e) { console.log(`[ntfy] could not reach ${u.name}'s phone: ${e.message}`); return { ok: false, error: e.message }; }
+}
+function notifyPeople(event, msg, filter) {
+  for (const u of state.users) {
+    const n = ntfyOf(u);
+    if (!n.topic || !n.on[event] || (filter && !filter(u))) continue;
+    ntfySend(u, msg);
+  }
+}
+// What goes to phones when the wall raises an alert
+function phoneForAlert(a) {
+  const src = String(a.source || '');
+  if (src.startsWith('alarm:')) notifyPeople('alarms', { title: '⏰ ' + a.title, text: 'Alarm ringing on the wall' + (a.sub ? ' (' + a.sub + ')' : ''), priority: 5, tags: 'alarm_clock' });
+  else if (src.startsWith('timer:')) notifyPeople('timers', { title: '⏱ ' + a.title, text: "Time's up", priority: 4, tags: 'stopwatch' });
+  else if (src.startsWith('push:')) { const from = src.split(':')[1]; notifyPeople('messages', { title: a.title, text: a.sub || 'Alert on the wall', priority: 4, tags: 'loudspeaker' }, u => u.id !== from); }
+}
+// iPads going missing: one message after 3 minutes offline, and one when it's back
+const offlineSince = {};
+function displayGone(id) {
+  offlineSince[id] = { at: Date.now(), told: false };
+  setTimeout(() => {
+    const o = offlineSince[id], d = byId(state.displays, id);
+    if (!o || o.told || [...clients].some(c => !c.preview && c.id === id) || (d && d.sleep)) return;
+    o.told = true;
+    notifyPeople('hub', { title: '📴 ' + ((d && d.name) || 'Display ' + id) + ' is offline', text: 'It hasn\'t been connected for 3 minutes.', priority: 3, tags: 'warning' });
+  }, 3 * 60000);
+}
+function displayBack(id) {
+  const o = offlineSince[id]; delete offlineSince[id];
+  if (o && o.told) { const d = byId(state.displays, id); notifyPeople('hub', { title: '✅ ' + ((d && d.name) || 'Display ' + id) + ' is back', text: 'Back online after ' + Math.round((Date.now() - o.at) / 60000) + ' min.', priority: 2, tags: 'white_check_mark' }); }
+}
+setTimeout(() => {
+  const updated = state._lastAppVersion && state._lastAppVersion !== APP_VERSION;
+  notifyPeople('hub', updated ? { title: '⬆️ War Room hub updated', text: 'Now on ' + APP_VERSION + ' (was ' + state._lastAppVersion + ').', priority: 2, tags: 'arrow_up' }
+    : { title: '🔄 War Room hub restarted', text: 'Running ' + APP_VERSION + '.', priority: 2, tags: 'arrows_counterclockwise' });
+  state._lastAppVersion = APP_VERSION; saveState();
+}, 20000);
+// Reminders: due ones go to the owner's phone and/or chosen screens; daily/weekly ones come back
+function checkReminders(now) {
+  let changed = false;
+  if (!Array.isArray(state.reminders)) state.reminders = [];
+  for (const r of state.reminders) {
+    if (r.done || r.deleted || !r.at || r.at > now || r.firedAt >= r.at) continue;
+    r.firedAt = r.at; changed = true;
+    const u = byId(state.users, r.owner);
+    if (r.displays && r.displays.length) raiseAlert({ title: str(r.text, 40), sub: 'REMINDER' + (u ? '  ·  ' + u.name.toUpperCase() : ''), color: color(r.color || 'amber'),
+      sound: sound(r.sound || 'chime'), flash: true, displays: r.displays, until: now + 5 * 60000, source: 'reminder:' + r.id });
+    if (r.phone !== false && u && ntfyOf(u).on.reminders) ntfySend(u, { title: '🔔 Reminder', text: r.text, priority: 4, tags: 'bell' });
+    if (r.repeat === 'daily' || r.repeat === 'weekly') { const step = (r.repeat === 'daily' ? 1 : 7) * 86400000; while (r.at <= now) r.at += step; }
+    else r.done = true;
+    r.updatedAt = now;
+  }
+  // forget finished/deleted ones after 30 days
+  const keep = state.reminders.filter(r => !((r.done || r.deleted) && now - (r.updatedAt || 0) > 30 * 86400000));
+  if (keep.length !== state.reminders.length) { state.reminders = keep; changed = true; }
+  return changed;
+}
+setInterval(() => { if (checkReminders(Date.now())) { saveState(); broadcast(); } }, 5000);
+
+async function appApi(req, res, parts, user, body, done) {
+  const kind = parts[2], id = cleanId(parts[3]), sub = cleanId(parts[4]), method = req.method, now = Date.now();
+  const q = new URL(req.url, 'http://x').searchParams;
+  const listSummary = l => ({ id: l.id, name: l.name, items: l.items.map(it => ({ id: it.id, text: it.text, done: !!it.done, by: it.by || '' })) });
+  if (kind === 'sync' && method === 'GET') {
+    const online = id2 => [...clients].some(c => c.id === id2 && !c.preview);
+    return json(res, 200, {
+      serverNow: now, version: APP_VERSION, timezone: homeTz(), user: Object.assign(userOwn(user), { ntfy: ntfyOf(user) }),
+      people: state.users.map(u => ({ id: u.id, name: u.name, color: u.color || 'blue' })),
+      notes: notes.filter(n => n.owner === user.id || (n.shared && !n.deleted)).map(notePublic),
+      lists: state.lists.map(listSummary),
+      reminders: state.reminders.filter(r => r.owner === user.id),
+      displays: state.displays.map(d => ({ id: d.id, name: d.name || d.id, online: online(d.id), sleep: !!d.sleep, mine: user.admin || (user.screens || []).includes(d.id),
+        layoutId: d.layoutId || '', cast: d.cast ? (d.cast.label || d.cast.channel || d.cast.type) : '' })),
+      layouts: state.layouts.filter(l => !l.hidden).map(l => ({ id: l.id, name: l.name })),
+      timers: state.timers.map(t => ({ id: t.id, name: t.name, mode: t.mode, duration: t.duration, running: !!t.running, startedAt: t.startedAt, accumulated: t.accumulated })),
+      alerts: alerts.filter(a => a.until > now).map(a => ({ id: a.id, title: a.title, sub: a.sub, color: a.color, until: a.until })),
+      albums: albumList(), sounds: SOUNDS.filter(x => x !== 'none').concat(soundFiles().map(f => 'file:' + f)) });
+  }
+  // ----- Notes (private unless "shared"; only the owner edits) -----
+  if (kind === 'notes' && id && (method === 'PUT' || method === 'DELETE')) {
+    let n = notes.find(x => x.id === id);
+    if (n && n.owner !== user.id) return json(res, 403, { error: 'That note belongs to someone else' });
+    const when = Math.min(now + 60000, Number(body.updatedAt) || now);
+    if (n && (n.updatedAt || 0) > when) return json(res, 200, { ok: true, note: notePublic(n), stale: true }); // the hub has a newer edit
+    if (!n) { n = { id, owner: user.id, createdAt: now }; notes.push(n); }
+    if (method === 'DELETE' || body.deleted) Object.assign(n, { deleted: true, title: '', body: '' });
+    else Object.assign(n, { title: str(body.title || '', 200), body: str(body.body || '', 100000), shared: !!body.shared, pinned: !!body.pinned, deleted: false });
+    n.updatedAt = when; saveNotes();
+    return json(res, 200, { ok: true, note: notePublic(n) });
+  }
+  // ----- Tasks (the shared lists the wall's Tasks panels show) -----
+  if (kind === 'tasks') {
+    if (method === 'POST' && !id) {
+      const l = { id: uniqueId(state.lists, body.name || 'list'), name: str(body.name || 'List'), items: [] };
+      state.lists.push(l); return done({ list: listSummary(l) });
+    }
+    const l = byId(state.lists, id);
+    if (!l) return json(res, 404, { error: 'No such list' });
+    if (method === 'POST' && !sub) {
+      const text = str(body.text, 120).trim(), iid = cleanId(body.id) || rid();
+      if (!text) return json(res, 400, { error: 'Empty task' });
+      if (!byId(l.items, iid)) l.items.push({ id: iid, text, done: false, by: user.name });
+      return done();
+    }
+    const it = sub && byId(l.items, sub);
+    if (!it) return json(res, method === 'DELETE' ? 200 : 404, method === 'DELETE' ? { ok: true, gone: true } : { error: 'No such task' });
+    if (method === 'PUT') { if (body.text !== undefined) it.text = str(body.text, 120); if (body.done !== undefined) it.done = !!body.done; return done(); }
+    if (method === 'DELETE') { l.items = l.items.filter(x => x !== it); return done(); }
+  }
+  // ----- Photos: raw JPEG/PNG upload into an album (sub-folder of the photos folder) -----
+  if (kind === 'photos' && method === 'POST') {
+    const album = String(q.get('album') || '').replace(/[\\/:*?"<>|]/g, '').replace(/^\.+/, '').trim().slice(0, 60);
+    let name = String(q.get('name') || '').replace(/[^\w .()-]/g, '').replace(/^\.+/, '').trim().slice(0, 80);
+    const ext = path.extname(name).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png'].includes(ext)) return json(res, 400, { error: 'Send JPEG or PNG' });
+    const dir = album ? path.join(PHOTOS_DIR, album) : PHOTOS_DIR;
+    if (!path.resolve(dir).startsWith(PHOTOS_DIR)) return json(res, 400, { error: 'Bad album' });
+    const expect = parseInt(req.headers['content-length'], 10) || 0;
+    if (expect > 60e6) return json(res, 413, { error: 'Photos must be under 60 MB' });
+    fs.mkdirSync(dir, { recursive: true });
+    let dest = path.join(dir, name);
+    if (fs.existsSync(dest)) {
+      if (expect && fs.statSync(dest).size === expect) { req.resume(); return json(res, 200, { ok: true, skipped: true, album, name }); } // already sent
+      const base = path.basename(name, ext); let i = 2;
+      while (fs.existsSync(path.join(dir, `${base} (${i})${ext}`))) i++;
+      name = `${base} (${i})${ext}`; dest = path.join(dir, name);
+    }
+    const tmp = dest + '.part';
+    const ok = await new Promise(resolve => {
+      const out = fs.createWriteStream(tmp); let size = 0;
+      req.on('data', c => { size += c.length; if (size > 60e6) { req.destroy(); out.destroy(); resolve(false); } });
+      req.pipe(out); out.on('finish', () => resolve(!expect || size === expect)); out.on('error', () => resolve(false)); req.on('aborted', () => resolve(false));
+    });
+    if (!ok) { try { fs.unlinkSync(tmp); } catch (e) { /* gone */ } return json(res, 400, { error: 'Upload was cut short' }); }
+    fs.renameSync(tmp, dest);
+    clearTimeout(appApi.scanT); appApi.scanT = setTimeout(scanPhotos, 1500);
+    if (!appApi.lastLog || now - appApi.lastLog > 10000) { appApi.lastLog = now; console.log(`[photos] ${user.name} is uploading to ${album || 'the main folder'}`); }
+    return json(res, 200, { ok: true, album, name });
+  }
+  // ----- Reminders -----
+  if (kind === 'reminders' && id && (method === 'PUT' || method === 'DELETE')) {
+    let r = state.reminders.find(x => x.id === id);
+    if (r && r.owner !== user.id) return json(res, 403, { error: 'Not yours' });
+    if (!r) { r = { id, owner: user.id, createdAt: now, firedAt: 0 }; state.reminders.push(r); }
+    if (method === 'DELETE' || body.deleted) r.deleted = true;
+    else {
+      const at = Number(body.at) || 0;
+      if (at !== r.at) r.firedAt = 0;
+      Object.assign(r, { text: str(body.text || 'Reminder', 200), at, phone: body.phone !== false, done: !!body.done,
+        displays: (Array.isArray(body.displays) ? body.displays : []).map(String).filter(x => byId(state.displays, x)),
+        repeat: ['daily', 'weekly'].includes(body.repeat) ? body.repeat : 'none', sound: sound(body.sound || 'chime'), color: color(body.color || 'amber'), deleted: false });
+    }
+    r.updatedAt = now;
+    return done({ reminder: r });
+  }
+  // ----- Phone alerts (ntfy) -----
+  if (kind === 'ntfy' && method === 'PUT') {
+    const n = user.ntfy = user.ntfy || {};
+    if (body.server !== undefined) { const sv = String(body.server || '').trim().replace(/\/+$/, ''); n.server = /^https?:\/\/[^\s]+$/.test(sv) ? sv.slice(0, 200) : 'https://ntfy.sh'; }
+    if (body.topic !== undefined) n.topic = String(body.topic || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    if (body.on && typeof body.on === 'object') { n.on = {}; for (const k of NTFY_EVENTS) n.on[k] = body.on[k] !== false; }
+    return done({ ntfy: ntfyOf(user) });
+  }
+  if (kind === 'ntfy' && method === 'POST' && id === 'test') {
+    const r = await ntfySend(user, { title: '👋 War Room test', text: 'Phone alerts from the hub are working.', tags: 'tada' });
+    return json(res, r.ok ? 200 : 502, r);
+  }
+  // A message to someone's phone (or everyone's): the other way round from pushing to the wall
+  if (kind === 'message' && method === 'POST') {
+    const to = String(body.to || 'all'), text = str(body.text || '', 1000);
+    if (!text) return json(res, 400, { error: 'Write a message' });
+    const targets = state.users.filter(u => u.id !== user.id && (to === 'all' || u.id === to));
+    let sent = 0;
+    for (const u of targets) { const n = ntfyOf(u); if (n.topic && n.on.messages) { ntfySend(u, { title: '💬 ' + user.name + (body.title ? ': ' + str(body.title, 60) : ''), text, priority: 4, tags: 'speech_balloon' }); sent++; } }
+    return json(res, 200, { ok: true, sent });
+  }
+  // ----- Timers (anyone signed in can run them, like the buttons on the wall's admin page) -----
+  if (kind === 'timers' && method === 'POST') {
+    const t = byId(state.timers, id);
+    if (!t) return json(res, 404, { error: 'No such timer' });
+    if (sub === 'start' && !t.running) { t.running = true; t.startedAt = now; }
+    else if (sub === 'pause' && t.running) { t.accumulated = timerElapsed(t, now); t.running = false; }
+    else if (sub === 'reset') { t.running = false; t.accumulated = 0; t.startedAt = 0; alerts = alerts.filter(a => a.source !== 'timer:' + t.id); }
+    else if (sub === 'restart') { t.running = true; t.accumulated = 0; t.startedAt = now; }
+    else if (sub === 'add') { const sec = Number(body.seconds) || 0; t.accumulated += (t.mode === 'countdown' ? -sec : sec) * 1000; }
+    else return json(res, 400, { error: 'start, pause, reset, restart or add' });
+    return done();
+  }
+  if (kind === 'alerts' && id && method === 'POST' && sub === 'dismiss') { dismissAlert(id); return json(res, 200, { ok: true }); }
   return json(res, 404, { error: 'Not found' });
 }
 
@@ -859,6 +1092,7 @@ function raiseAlert(a) {
   if (alert.source) alerts = alerts.filter(x => x.source !== alert.source);
   alerts.push(alert);
   console.log(`[alert] ${alert.title}`);
+  try { phoneForAlert(alert); } catch (e) { console.log('[ntfy]', e.message); }
   broadcast();
   return alert;
 }
@@ -1795,13 +2029,15 @@ async function publicApi(req, res, parts) {
     }
     delete loginFails[u.id];
     const tok = crypto.randomBytes(24).toString('hex');
-    sessions[tok] = { userId: u.id, exp: Date.now() + SESSION_DAYS * 86400000 }; saveSessions();
+    const device = str(body.device || '', 40);
+    sessions[tok] = { userId: u.id, exp: Date.now() + SESSION_DAYS * 86400000, device }; saveSessions();
     res.setHeader('Set-Cookie', `wr_user=${tok}; Path=/; Max-Age=${SESSION_DAYS * 86400}; SameSite=Lax; HttpOnly`);
-    console.log(`[people] ${u.name} signed in`);
-    return json(res, 200, { ok: true });
+    console.log(`[people] ${u.name} signed in` + (device ? ' on ' + device : ''));
+    return json(res, 200, { ok: true, token: tok, user: userPublic(u) });
   }
   if (req.method === 'POST' && kind === 'logout') {
-    const tok = cookies(req).wr_user; if (tok) { delete sessions[tok]; saveSessions(); }
+    const a0 = String(req.headers.authorization || ''), tok = cookies(req).wr_user || (a0.startsWith('Bearer ') ? a0.slice(7).trim() : '');
+    if (tok) { delete sessions[tok]; saveSessions(); }
     res.setHeader('Set-Cookie', 'wr_user=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly');
     return json(res, 200, { ok: true });
   }
@@ -2489,10 +2725,11 @@ async function handler(req, res) {
         console.log(`[ipad ${id}] connected` + (others ? ' (again)' : '') + ` from ${String(req.socket.remoteAddress || '').replace('::ffff:', '')}` +
           (v ? ` · iOS ${v[1]}.${v[2]}${v[3] ? '.' + v[3] : ''}` : ''));
       }
+      if (!preview) displayBack(id);
       pushConfig(client);
       req.on('close', () => {
         clients.delete(client);
-        if (!preview && ![...clients].some(c => !c.preview && c.id === id)) console.log(`[ipad ${id}] disconnected`);
+        if (!preview && ![...clients].some(c => !c.preview && c.id === id)) { console.log(`[ipad ${id}] disconnected`); displayGone(id); }
         if (!preview) { const d = byId(state.displays, id); if (d) { d.lastSeen = Date.now(); saveState(); } }
       });
       return;

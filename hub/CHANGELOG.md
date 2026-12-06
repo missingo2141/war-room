@@ -2,6 +2,13 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.17.0 — 2026-12-06
+- **iPhone app** (in `ios/`, build with Xcode): wall control, bulk photo upload into albums, private or shared notes, task lists, reminders and phone alerts. Works offline and syncs when back on the home Wi-Fi. See `ios/README.md`.
+- **Phone alerts through ntfy** (free app): each person picks which they get: alarms, timers, reminders, Twitch go-lives, messages and hub problems (a screen offline for 3 minutes, the hub restarting or updating).
+- **Reminders**: once, daily or weekly, to your phone and/or chosen screens.
+- **Notes**: kept on the hub (`data\notes.json`), private unless shared; newest edit wins.
+- Sign-in from the app uses a token (`Authorization: Bearer`); signing in now also returns it.
+
 ## 1.16.3 — 2026-12-06
 - **🔒 HTTPS explains itself**: if a screen can't move, it tests the name lookup and https by IP separately and the log says which is the problem (router blocking sslip.io names, or the iPad not trusting the certificate / port blocked).
 
