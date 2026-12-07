@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.17.4 — 2026-12-07
+- **UniFi Protect cameras get their RTSP address by themselves:** leave the address blank (or if a saved one is broken, like just `rtsps://`) and the hub asks Protect for it with the API key, switching RTSP on for that camera if needed. Nothing to copy.
+
 ## 1.17.3 — 2026-12-07
 - Camera errors from ffmpeg now end with the address the hub tried (secret parts hidden) and the hub version, so a bad paste is obvious.
 - Camera addresses: stray spaces or line breaks from copy-paste are removed, and an address pasted without `rtsp://` is fixed.

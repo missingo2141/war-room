@@ -1570,10 +1570,52 @@ function bambuHint(cam, m) {
     : /reset|end of file|invalid data|10054|i\/o error/i.test(m) ? 'The printer closed the stream — it allows ONE local viewer: point OBS at the hub\'s OBS link instead of the printer, or turn LAN Mode Liveview off and on'
     : m;
 }
+// UniFi Protect can hand out a camera's RTSP address itself (Integration API), so nothing needs copying.
+const validRtsp = u => /^rtsps?:\/\/[^\/?#]+\/[^?#\s]+/i.test(fixRtspUrl(u));
+function protectJson(cam, method, p, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(protectUrl(cam, p)), data = body ? JSON.stringify(body) : null;
+    const req = require('https').request(u, { method, rejectUnauthorized: false, timeout: 12000,
+      headers: Object.assign({ 'X-API-KEY': cam.apiKey, Accept: 'application/json', 'User-Agent': 'war-room-hub' }, data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) }, res => {
+      const parts = []; res.on('data', d => parts.push(d));
+      res.on('end', () => {
+        const txt = Buffer.concat(parts).toString();
+        if (res.statusCode >= 300) return reject(new Error('Protect said HTTP ' + res.statusCode + (res.statusCode === 401 ? ' (check the API key)' : '') + ': ' + txt.slice(0, 120)));
+        try { resolve(txt ? JSON.parse(txt) : {}); } catch (e) { reject(new Error('Protect sent something unexpected')); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Protect timed out')));
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+async function protectRtsp(cam) {
+  const p = '/cameras/' + encodeURIComponent(cam.cameraId) + '/rtsps-stream';
+  const pick = r => r && (r.high || r.medium || r.low || r.package || '');
+  let url = '';
+  try { url = pick(await protectJson(cam, 'GET', p)); } catch (e) { /* none yet, or older Protect */ }
+  if (!url) url = pick(await protectJson(cam, 'POST', p, { qualities: ['high'] }));   // switch RTSP on for this camera
+  if (!url) throw new Error('Protect gave no RTSP address for this camera');
+  return url;
+}
+async function fillProtectRtsp(c) {
+  if (c.type !== 'unifi' || c.mode !== 'rtsp' || validRtsp(c.url) || !c.apiKey || !c.cameraId || !c.host) return;
+  try { c.url = await protectRtsp(c); console.log(`[camera] ${c.name}: got its RTSP address from Protect`); }
+  catch (e) { console.log(`[camera] ${c.name}: could not get the RTSP address from Protect: ${e.message}`); throw e; }
+}
 function camOpen(cam, rt) {
   const onFrame = b => camFrame(rt, b);
   const onErr = m => { rt.error = cam.type === 'bambu' ? bambuHint(cam, m) : m; };
   const fps = Math.max(1, Math.min(15, cam.fps || 4));
+  if (cam.type === 'unifi' && cam.mode === 'rtsp' && !validRtsp(cam.url)) {
+    // no usable address saved: ask Protect for it, then start again
+    let stopped = false;
+    onErr('Asking UniFi Protect for this camera\'s stream address…');
+    fillProtectRtsp(cam).then(() => { saveState(); if (!stopped) setTimeout(() => camEnded(cam, rt), 0); })
+      .catch(e => { onErr('No RTSP address saved, and Protect didn\'t give one: ' + e.message + ' - check the console address and API key, or paste the address from Protect (camera → Settings → Advanced → RTSP)'); if (!stopped) setTimeout(() => camEnded(cam, rt), 0); });
+    return () => { stopped = true; };
+  }
   if (camUsesVideo(cam)) return hlsSource(cam, onFrame, onErr, () => camEnded(cam, rt));
   switch (cam.type) {
     case 'bambu':
@@ -2186,6 +2228,13 @@ async function api(req, res, parts) {
 
   // ---- Cameras ----
   if (kind === 'cameras') {
+    if ((method === 'POST' && !id) || method === 'PUT') {
+      // UniFi in RTSP mode without a usable address: fetch it from Protect while saving
+      const draft = cleanCamera(body, id && byId(state.cameras, id));
+      if (draft.type === 'unifi' && draft.mode === 'rtsp' && !validRtsp(draft.url)) {
+        try { await fillProtectRtsp(draft); body.url = draft.url; } catch (e) { /* camOpen will say why */ }
+      }
+    }
     if (method === 'POST' && id === 'unifi-list') {
       // List the cameras on a UniFi Protect console (API key from the form, or the saved one)
       const saved = body.cameraRef && byId(state.cameras, body.cameraRef);
