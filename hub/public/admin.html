@@ -1540,8 +1540,8 @@ function drawCamera(){
     <div class="row"><label class="f">Picture<select id="cm-mode" onchange="camSync()">
         <option value="snapshot" ${c.mode !== 'rtsp' ? 'selected' : ''}>Snapshots (about 2 a second, nothing to install)</option>
         <option value="rtsp" ${c.mode === 'rtsp' ? 'selected' : ''}>Live RTSP stream (smoother, needs ffmpeg)</option></select></label></div>
-    ${c.mode === 'rtsp' ? `<div class="row"><label class="f grow">RTSP address<input id="cm-url" value="${esc(c.url || '')}" placeholder="rtsps://192.168.1.1:7441/…"></label>
-      <div class="muted" style="width:100%">In Protect: the camera → Settings → Advanced → <b>RTSP</b>, turn on a quality and copy its address.</div></div>` : ''}`;
+    ${c.mode === 'rtsp' ? `<div class="row"><label class="f grow">RTSP address<input id="cm-url" value="${esc(c.url || '')}" placeholder="leave blank: the hub asks Protect for it"></label>
+      <div class="muted" style="width:100%">Leave this <b>blank</b> and the hub gets the address from Protect itself (and switches RTSP on for that camera). Or paste one from Protect: the camera → Settings → Advanced → <b>RTSP</b>.</div></div>` : ''}`;
   else f = `<div class="row"><label class="f grow">Address<input id="cm-url" value="${esc(c.url || '')}" placeholder="${c.type === 'rtsp' ? 'rtsp://user:pass@192.168.1.20:554/stream1' : c.type === 'mjpeg' ? 'http://192.168.1.20/video.mjpg' : 'http://192.168.1.20/snapshot.jpg'}"></label></div>
     ${c.type === 'rtsp' ? '<p class="muted">Needs ffmpeg on the server (<code>install-windows.ps1 -Ffmpeg</code>).</p>' : ''}`;
   $('#dlg').innerHTML = `<h2>${c._id ? 'Edit camera' : 'Add a camera'} <span class="spacer"></span><button class="small" onclick="$('#dlg').close()">✕</button></h2>
