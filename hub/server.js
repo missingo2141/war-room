@@ -1478,7 +1478,16 @@ function bambuSource(cam, onFrame, onErr, onEnd) {
   sock.on('close', () => { if (!gotFrame && !failed) onErr('The printer closed the connection — check the access code, and that LAN liveview/camera is on'); onEnd(); });
   return () => sock.destroy();
 }
+// UniFi Protect hands out "rtsps://<ip>:7441/<token>?enableSrtp", which ffmpeg can't open
+// ("Invalid argument"). The same stream is on plain RTSP at port 7447, so use that.
+function fixRtspUrl(u) {
+  u = String(u || '').trim();
+  const m = u.match(/^rtsps:\/\/([^\/]+?):7441\/([^?#\s]+)/i);
+  if (m) return `rtsp://${m[1]}:7447/${m[2]}`;
+  return u.replace(/[?&]enableSrtp\b/i, '');
+}
 function ffmpegSource(url, fps, onFrame, onErr, onEnd) {
+  url = fixRtspUrl(url);
   const exe = findFfmpeg();
   if (!exe) { onErr('ffmpeg is needed for this camera — run install-windows.ps1 -Ffmpeg on the server'); setTimeout(onEnd, 0); return () => {}; }
   const args = ['-hide_banner', '-loglevel', 'error'];
@@ -1517,7 +1526,7 @@ function mjpegSource(url, onFrame, onErr, onEnd) {
 // re-encoding, and also writes small JPEGs for thumbnails - one connection to the
 // camera, because Bambu printers only allow one local stream at a time.
 const camRtspUrl = c => (c.type === 'bambu' && c.model === 'x1') ? `rtsps://bblp:${encodeURIComponent(c.accessCode || '')}@${c.host}:322/streaming/live/1`
-  : (c.type === 'unifi' && c.mode === 'rtsp') || c.type === 'rtsp' ? c.url : null;
+  : (c.type === 'unifi' && c.mode === 'rtsp') || c.type === 'rtsp' ? fixRtspUrl(c.url) : null;
 const camUsesVideo = c => !!camRtspUrl(c) && c.video !== false;
 const hlsDir = id => path.join(DATA_DIR, 'hls', String(id).replace(/[^\w-]/g, ''));
 function hlsSource(cam, onFrame, onErr, onEnd) {

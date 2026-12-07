@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.17.2 — 2026-12-07
+- **UniFi Protect RTSP cameras** failed with "ffmpeg: Error opening input… Invalid argument": Protect's `rtsps://<ip>:7441/<token>?enableSrtp` address is now automatically switched to the same stream on `rtsp://<ip>:7447/<token>`, which ffmpeg opens. Paste the address exactly as Protect gives it.
+
 ## 1.17.1 — 2026-12-07
 - **Bambu X2D/X1/H2 + OBS together:** the printer allows only one local camera viewer, so each video camera card now shows an **OBS link** (`/hls/<id>/index.m3u8`). Point OBS's Media Source at the hub instead of the printer and both the wall and OBS get the picture.
 - Bambu hints no longer suggest LAN Only / Developer Mode: **LAN Mode Liveview** alone is enough, and the printer stays on the cloud for Bambu Handy and Studio.
