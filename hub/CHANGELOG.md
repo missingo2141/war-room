@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.17.1 — 2026-12-07
+- **Bambu X2D/X1/H2 + OBS together:** the printer allows only one local camera viewer, so each video camera card now shows an **OBS link** (`/hls/<id>/index.m3u8`). Point OBS's Media Source at the hub instead of the printer and both the wall and OBS get the picture.
+- Bambu hints no longer suggest LAN Only / Developer Mode: **LAN Mode Liveview** alone is enough, and the printer stays on the cloud for Bambu Handy and Studio.
+
 ## 1.17.0 — 2026-12-06
 - **iPhone app** (in `ios/`, build with Xcode): wall control, bulk photo upload into albums, private or shared notes, task lists, reminders and phone alerts. Works offline and syncs when back on the home Wi-Fi. See `ios/README.md`.
 - **Phone alerts through ntfy** (free app): each person picks which they get: alarms, timers, reminders, Twitch go-lives, messages and hub problems (a screen offline for 3 minutes, the hub restarting or updating).

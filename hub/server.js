@@ -1546,10 +1546,10 @@ function hlsSource(cam, onFrame, onErr, onEnd) {
 
 function protectUrl(cam, p) { return 'https://' + String(cam.host).replace(/^https?:\/\//, '').replace(/\/+$/, '') + '/proxy/protect/integration/v1' + p; }
 function bambuHint(cam, m) {
-  return /refused/i.test(m) ? 'Nothing answering on port 322 — turn on LAN Mode Liveview on the printer'
+  return /refused/i.test(m) ? 'Nothing answering on port 322 — on the printer turn on LAN Mode Liveview (Settings; LAN Only mode is NOT needed)'
     : /401|unauthori[sz]ed|authentication/i.test(m) ? 'The printer rejected the access code — re-check it on the printer'
     : /timed out|no route|unreachable/i.test(m) ? 'Printer not reachable at ' + cam.host + ' — check the IP address'
-    : /reset|end of file|invalid data|10054|i\/o error/i.test(m) ? 'The printer closed the stream — another app (OBS, Studio) may be using its one local stream, or its firmware is blocking it'
+    : /reset|end of file|invalid data|10054|i\/o error/i.test(m) ? 'The printer closed the stream — it allows ONE local viewer: point OBS at the hub\'s OBS link instead of the printer, or turn LAN Mode Liveview off and on'
     : m;
 }
 function camOpen(cam, rt) {
@@ -1561,10 +1561,10 @@ function camOpen(cam, rt) {
     case 'bambu':
       if (cam.model === 'x1') {
         // X1 / H2 / X2 / P2S: RTSPS on port 322. Turn ffmpeg's errors into what to change on the printer.
-        const hint = m => /refused/i.test(m) ? 'Nothing answering on port 322 — on the printer turn on LAN Mode Liveview (newer firmware: LAN Only mode + Developer Mode)'
+        const hint = m => /refused/i.test(m) ? 'Nothing answering on port 322 — on the printer turn on LAN Mode Liveview (Settings; LAN Only mode is NOT needed)'
           : /401|unauthori[sz]ed|authentication/i.test(m) ? 'The printer rejected the access code — re-check it on the printer (it can change when you switch modes)'
           : /timed out|no route|unreachable/i.test(m) ? 'Printer not reachable at ' + cam.host + ' — check the IP address'
-          : /reset|end of file|invalid data|error number -10054|i\/o error/i.test(m) ? 'The printer closed the stream — newer firmware needs LAN Only mode + Developer Mode switched on'
+          : /reset|end of file|invalid data|error number -10054|i\/o error/i.test(m) ? 'The printer closed the stream — it allows ONE local viewer: point OBS at the hub\'s OBS link instead of the printer, or turn LAN Mode Liveview off and on'
           : m;
         return ffmpegSource(`rtsps://bblp:${encodeURIComponent(cam.accessCode || '')}@${cam.host}:322/streaming/live/1`, fps, onFrame, m => onErr(hint(m)), () => camEnded(cam, rt));
       }

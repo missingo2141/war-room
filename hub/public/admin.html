@@ -1480,6 +1480,7 @@ function renderCameras(){
       <div class="camthumb"><img alt="" data-camimg="${esc(c.id)}"><span class="muted" data-camerr></span></div>
       <div class="row" style="margin-top:8px"><strong class="grow">${esc(c.name)}</strong><span class="muted" data-camfps></span></div>
       <div class="muted">${camSummary(c)}</div>
+      ${needsFfmpeg(c) && c.video !== false ? `<div class="muted" style="margin-top:6px;font-size:12px">For OBS (Media Source, untick "Local File"): <code style="user-select:all">${esc(location.origin)}/hls/${esc(c.id)}/index.m3u8</code></div>` : ''}
       <div class="row" style="margin-top:8px">
         <button class="small go" onclick='playOn(null, ${JSON.stringify({ source: 'camera', cameraId: c.id })})'>▶ Play on…</button>
         <button class="small" onclick="editCamera('${esc(c.id)}')">Edit</button>
