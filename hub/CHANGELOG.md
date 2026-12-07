@@ -2,6 +2,10 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.17.3 — 2026-12-07
+- Camera errors from ffmpeg now end with the address the hub tried (secret parts hidden) and the hub version, so a bad paste is obvious.
+- Camera addresses: stray spaces or line breaks from copy-paste are removed, and an address pasted without `rtsp://` is fixed.
+
 ## 1.17.2 — 2026-12-07
 - **UniFi Protect RTSP cameras** failed with "ffmpeg: Error opening input… Invalid argument": Protect's `rtsps://<ip>:7441/<token>?enableSrtp` address is now automatically switched to the same stream on `rtsp://<ip>:7447/<token>`, which ffmpeg opens. Paste the address exactly as Protect gives it.
 

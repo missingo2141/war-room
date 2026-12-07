@@ -1481,10 +1481,19 @@ function bambuSource(cam, onFrame, onErr, onEnd) {
 // UniFi Protect hands out "rtsps://<ip>:7441/<token>?enableSrtp", which ffmpeg can't open
 // ("Invalid argument"). The same stream is on plain RTSP at port 7447, so use that.
 function fixRtspUrl(u) {
-  u = String(u || '').trim();
+  u = String(u || '').replace(/\s+/g, '');   // stray spaces/line breaks from copy-paste
+  if (/^[\w.-]+:\d+\//.test(u)) u = 'rtsp://' + u;   // pasted without rtsp://
+  if (/^rtsp:\/\/[^\/]+:7441\//i.test(u)) u = 'rtsps' + u.slice(4);
   const m = u.match(/^rtsps:\/\/([^\/]+?):7441\/([^?#\s]+)/i);
   if (m) return `rtsp://${m[1]}:7447/${m[2]}`;
   return u.replace(/[?&]enableSrtp\b/i, '');
+}
+// For error messages: the address with its secret parts hidden, e.g. rtsp://192.168.0.1:7447/…(16 chars)
+function urlShape(u) {
+  const m = String(u || '').match(/^(\w+):\/\/(?:[^@\/]*@)?([^\/?#]+)(\/[^?#]*)?(\?[^#]*)?/);
+  if (!m) return 'not a valid address: "' + String(u || '').slice(0, 12) + '…" (' + String(u || '').length + ' chars)';
+  const pth = m[3] || '', odd = /[^\x21-\x7e]/.test(u) ? ' - CONTAINS SPACES OR ODD CHARACTERS' : '';
+  return `${m[1]}://${m[2]}/…(${Math.max(0, pth.length - 1)} chars)` + (m[4] ? m[4].replace(/=[^&]*/g, '=…') : '') + odd;
 }
 function ffmpegSource(url, fps, onFrame, onErr, onEnd) {
   url = fixRtspUrl(url);
@@ -1498,7 +1507,7 @@ function ffmpegSource(url, fps, onFrame, onErr, onEnd) {
   p.stderr.on('data', d => { err = (err + d).slice(-600); });
   p.stdout.on('data', jpegSplitter(onFrame));
   p.on('error', e => onErr(e.message));
-  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err)); onEnd(); });
+  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err) + ' [tried ' + urlShape(url) + ', hub ' + APP_VERSION + ']'); onEnd(); });
   return () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } };
 }
 function pollSource(getter, everyMs, onFrame, onErr, onEnd) {
@@ -1549,7 +1558,7 @@ function hlsSource(cam, onFrame, onErr, onEnd) {
   p.stderr.on('data', d => { err = (err + d).slice(-600); });
   p.stdout.on('data', jpegSplitter(onFrame));
   p.on('error', e => onErr(e.message));
-  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err)); onEnd(); });
+  p.on('close', () => { if (err) onErr('ffmpeg: ' + redact(err) + ' [tried ' + urlShape(url) + ', hub ' + APP_VERSION + ']'); onEnd(); });
   return () => { try { p.kill('SIGKILL'); } catch (e) { /* gone */ } setTimeout(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }, 500); };
 }
 
