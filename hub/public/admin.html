@@ -142,7 +142,7 @@
   <h1>WAR ROOM</h1><span class="ver" id="hdr-ver" title="Hub version (see CHANGELOG.md)"></span>
   <nav>
     <a href="#displays">Displays</a><a href="#timers">Timers</a><a href="#alarms">Alarms</a><a href="#lists">Tasks</a>
-    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#streams">Streams</a><a href="#people">People</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
+    <a href="#layouts">Layouts</a><a href="#photos">Photos</a><a href="#videos">Videos</a><a href="#streams">Streams</a><a href="#people">People</a><a href="#discord">Discord</a><a href="#cameras">Cameras</a><a href="#wall">Wall &amp; screensaver</a><a href="#scenes">Scenes</a><a href="#settings">Settings</a>
   </nav>
   <button class="small" id="hdr-upd" onclick="showUpdates()">⬆ Update</button>
   <button class="small" onclick="playOn()">▶ Play on…</button>
@@ -230,6 +230,11 @@
     <div class="row" style="margin-top:10px"><input id="pp-name" placeholder="Name" style="width:160px"><input id="pp-pin" placeholder="PIN (4–8 digits)" inputmode="numeric" style="width:150px">
       <label class="row muted"><input type="checkbox" id="pp-admin"> admin</label><button class="primary" onclick="addPerson()">+ Add person</button></div>
     <p class="muted">Everyone signs in at <b>/me</b> on the hub's address (e.g. on their phone) with their name and PIN. There they keep their own Twitch list and alerts, and can put countdowns, alerts and streams onto any screen. Tick <b>Runs</b> to let someone change what a screen shows. <b>Admin</b> gives them this whole page.</p>
+  </section>
+
+  <section id="discord">
+    <h2>Discord — requests &amp; log</h2>
+    <div id="dc-box"></div>
   </section>
 
   <section id="streams">
@@ -1464,6 +1469,84 @@ async function sendPlayOn(){
 const castLabel = c => c.type === 'camera' ? '📷 ' + ((S.cameras.find(x => x.id === c.cameraId) || {}).name || 'camera') : c.source === 'youtube' ? (c.listId ? 'YouTube playlist' : 'YouTube') : c.source === 'twitch' ? 'Twitch · ' + c.channel
   : c.source === 'folder' ? 'Videos · ' + (c.folder || 'all') : c.source === 'url' ? 'Stream' : (c.file || '').split('/').pop();
 
+
+// ---------------- Discord ----------------
+const DC_ST = { new: ['🆕', 'New'], started: ['▶️', 'Started'], stopped: ['⏸️', 'Stopped'], done: ['✅', 'Done'] };
+let dcOpenSetup = null;
+function renderDiscord(){
+  const d = S.discord || {}, box = $('#dc-box');
+  if (!box) return;
+  const ready = d.hasToken && d.bot;
+  if (dcOpenSetup === null) dcOpenSetup = !ready;
+  const keep = document.activeElement && box.contains(document.activeElement); // don't redraw under someone typing
+  if (keep) return;
+  const reqs = d.requests || [];
+  box.innerHTML = `
+  <div class="card" style="max-width:960px">
+    <div class="row"><strong class="grow">${ready ? '🟢 Connected as <b>' + esc(d.bot) + '</b>' : d.hasToken ? '🟠 Not connected yet' : '⚪ Not set up'}</strong>
+      <button class="small" onclick="dcOpenSetup=!dcOpenSetup;renderDiscord()">${dcOpenSetup ? 'Hide setup' : 'Setup'}</button></div>
+    ${d.error ? `<p style="color:#ff8a80;margin:6px 0">${esc(d.error)}</p>` : ''}
+    ${d.logError ? `<p style="color:#ff8a80;margin:6px 0">Log channel: ${esc(d.logError)}</p>` : ''}
+    ${ready ? `<p class="muted" style="margin:6px 0">Requests from <b>#${esc(d.channelNames.requests || d.requestsChannel || '—')}</b> · log to <b>#${esc(d.channelNames.log || d.logChannel || '—')}</b>${d.invite ? ` · <a href="${esc(d.invite)}" target="_blank" rel="noopener">invite link</a>` : ''}</p>` : ''}
+    <div style="display:${dcOpenSetup ? 'block' : 'none'}">
+      <ol class="muted" style="line-height:1.6;padding-left:20px">
+        <li>Go to <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">discord.com/developers/applications</a> → <b>New Application</b> (call it War Room).</li>
+        <li><b>Bot</b> (left menu) → <b>Reset Token</b> → copy it into <i>Bot token</i> below. On the same page turn on <b>MESSAGE CONTENT INTENT</b> and Save.</li>
+        <li>Press <b>Save</b> here; an <b>invite link</b> appears. Open it, pick your server, Authorize.</li>
+        <li>In Discord: User Settings → Advanced → turn on <b>Developer Mode</b>. Right-click each channel → <b>Copy Channel ID</b> and paste below. Make sure the bot's role can see both channels.</li>
+        <li>Press <b>Test</b>: a hello appears in the log channel.</li>
+      </ol>
+      <div class="row"><label class="f grow">Bot token<input id="dc-token" autocomplete="off" placeholder="${d.hasToken ? esc(d.tokenHint) + ' (saved — paste to replace)' : 'paste the bot token'}"></label></div>
+      <div class="row"><label class="f grow">Requests channel ID<input id="dc-req" value="${esc(d.requestsChannel || '')}" placeholder="e.g. 1234567890123456789"></label>
+        <label class="f grow">Log channel ID<input id="dc-log" value="${esc(d.logChannel || '')}" placeholder="e.g. 1234567890123456789"></label></div>
+      <div class="row"><button class="primary" onclick="dcSave()">Save</button><button onclick="dcTest()">Test</button>
+        ${d.invite ? `<a class="small" href="${esc(d.invite)}" target="_blank" rel="noopener" style="color:#9fb3c8">Invite the bot to your server ↗</a>` : ''}</div>
+      <p class="muted">Each new message in the requests channel becomes an item on the <b>Requests</b> task list (on the wall's Tasks panels and in the app) and gets its own thread. In a thread people can type <code>!start</code>, <code>!stop</code>, <code>!done</code>, <code>!reopen</code> or <code>!rename new name</code>; anything else is kept as the latest update. Ticking an item on the wall or in the app closes it in Discord too. Only messages written after setup are picked up.</p>
+      <h3>Post to the log channel</h3>
+      <div class="row" style="flex-wrap:wrap;gap:6px 18px">${(d.events || []).map(([k, label]) => `<label><input type="checkbox" class="dc-on" value="${esc(k)}" ${(d.on || {})[k] === false ? '' : 'checked'} onchange="dcSaveEvents()"> ${esc(label)}</label>`).join('')}</div>
+    </div>
+  </div>
+  <h3 style="margin-top:16px">Requests ${reqs.length ? `<span class="muted" style="font-weight:normal">${reqs.filter(r => r.status !== 'done').length} open</span>` : ''}</h3>
+  ${reqs.length ? `<div class="grid">${reqs.map(r => `
+    <div class="card" style="${r.status === 'done' ? 'opacity:.6' : ''}">
+      <div class="row"><span title="${esc(DC_ST[r.status][1])}">${DC_ST[r.status][0]}</span><strong class="grow">${esc(r.text)}</strong>
+        ${r.url ? `<a class="small" href="${esc(r.url)}" target="_blank" rel="noopener" style="color:#9fb3c8">Thread ↗</a>` : ''}</div>
+      <div class="muted" style="font-size:12px">${esc(r.by)} · ${new Date(r.createdAt).toLocaleString()}${r.status !== 'new' ? ' · ' + esc(DC_ST[r.status][1].toLowerCase()) : ''}</div>
+      ${r.full && r.full !== r.text ? `<div style="font-size:13px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">${esc(r.full)}</div>` : ''}
+      ${r.note ? `<div style="font-size:13px;margin-top:6px">📝 ${r.noteBy ? '<b>' + esc(r.noteBy) + ':</b> ' : ''}${esc(r.note)}</div>` : ''}
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        ${r.status !== 'started' && r.status !== 'done' ? `<button class="small go" onclick="dcSet('${esc(r.id)}',{status:'started'})">▶ Start</button>` : ''}
+        ${r.status === 'started' ? `<button class="small" onclick="dcSet('${esc(r.id)}',{status:'stopped'})">⏸ Stop</button>` : ''}
+        ${r.status !== 'done' ? `<button class="small" onclick="dcSet('${esc(r.id)}',{status:'done'})">✅ Done</button>` : `<button class="small" onclick="dcSet('${esc(r.id)}',{status:'new'})">↩ Reopen</button>`}
+        <button class="small" onclick="dcUpdate('${esc(r.id)}')">📝 Update…</button>
+      </div>
+    </div>`).join('')}</div>` : `<p class="muted">${ready ? 'No requests yet — post a message in the requests channel.' : 'Set up the bot first.'}</p>`}`;
+}
+async function dcSave(){
+  const body = { requestsChannel: $('#dc-req').value, logChannel: $('#dc-log').value };
+  if ($('#dc-token').value.trim()) body.token = $('#dc-token').value.trim();
+  await act('PUT', 'discord', body, 'Discord saved');
+  document.activeElement && document.activeElement.blur();
+  setTimeout(load, 2500);
+}
+function dcSaveEvents(){
+  const on = {}; document.querySelectorAll('.dc-on').forEach(x => { on[x.value] = x.checked; });
+  act('PUT', 'discord', { on }, 'Saved');
+}
+async function dcTest(){
+  try {
+    const r = await api('POST', 'discord/test', {});
+    if (r.ok) toast('Connected — check the log channel'); else toast(r.error || 'Failed', true);
+  } catch (e) { toast(e.message, true); }
+  document.activeElement && document.activeElement.blur();
+  load();
+}
+const dcSet = (id, body) => act('POST', 'discord/requests/' + encodeURIComponent(id), body, 'Updated');
+function dcUpdate(id){
+  const t = prompt('Update for this request (posted in its Discord thread):');
+  if (t && t.trim()) dcSet(id, { note: t.trim() });
+}
+
 // ---------------- Cameras ----------------
 const CAM_TYPES = { bambu: 'Bambu Lab printer', unifi: 'UniFi Protect camera', rtsp: 'RTSP camera (rtsp:// address)', mjpeg: 'MJPEG stream (http://)', snapshot: 'Snapshot picture URL (http://…jpg)' };
 const needsFfmpeg = c => (c.type === 'bambu' && c.model === 'x1') || (c.type === 'unifi' && c.mode === 'rtsp') || c.type === 'rtsp';
@@ -1860,7 +1943,7 @@ function renderStatus(){
   $('#s-toggle').textContent = S.screensaver.active ? 'Stop screensaver' : 'Start now';
   $('#s-toggle').className = S.screensaver.active ? 'primary' : 'go';
 }
-function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; setupCollapse(); renderDemo(); renderLive(); renderCameras(); renderStreams(); renderPeople(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
+function renderAll(){ $('#hdr-ver').textContent = 'v' + S.appVersion; setupCollapse(); renderDemo(); renderLive(); renderCameras(); renderStreams(); renderPeople(); renderDiscord(); renderDisplays(); renderTimers(); renderAlarms(); renderLists(); renderLayouts(); renderWall(); renderScenes(); renderSettings(); renderStatus(); }
 
 setInterval(() => {
   const now = Date.now() + offset;

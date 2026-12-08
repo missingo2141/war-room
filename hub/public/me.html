@@ -143,7 +143,8 @@ function chanRow(c, s){
       ${s.live ? `<div class="muted" style="font-size:13px">${esc(s.game || '')}</div><div class="title">${esc(s.title || '')}</div>` : ''}
       <div class="more" onclick="event.stopPropagation()">
         <div class="row"><label class="muted">Sound</label><select onchange="setChan('${esc(c.login)}',{sound:this.value})">${ME.sounds.map(x => `<option value="${esc(x)}" ${x === c.sound ? 'selected' : ''}>${esc(soundLabel(x))}</option>`).join('')}</select>
-          <label class="muted">for</label><select onchange="setChan('${esc(c.login)}',{seconds:+this.value})">${[[30,'30 s'],[60,'1 min'],[120,'2 min'],[300,'5 min'],[900,'15 min']].map(([v,n]) => `<option value="${v}" ${v === c.seconds ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <label class="muted">for</label><select onchange="setChan('${esc(c.login)}',{seconds:+this.value})">${[[30,'30 s'],[60,'1 min'],[120,'2 min'],[300,'5 min'],[900,'15 min']].map(([v,n]) => `<option value="${v}" ${v === c.seconds ? 'selected' : ''}>${n}</option>`).join('')}</select>
+          <label class="muted">sound plays</label><select onchange="setChan('${esc(c.login)}',{soundSecs:+this.value})">${[[0,'once'],[5,'5 s'],[10,'10 s'],[30,'30 s'],[60,'1 min'],[-1,'the whole time']].map(([v,n]) => `<option value="${v}" ${v === (c.soundSecs === undefined ? -1 : c.soundSecs) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
         <div class="row" style="margin-top:8px"><button class="small" onclick="testAlert('${esc(c.login)}')">Test alert</button>
           ${s.live ? `<button class="small twitch" onclick="pushDialog('stream','${esc(c.login)}')">▶ Watch on the wall…</button>` : ''}
           <a class="small" href="https://twitch.tv/${esc(c.login)}" target="_blank" rel="noopener" style="color:#b9a3ff">Open on Twitch</a><span class="grow"></span>

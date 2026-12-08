@@ -261,7 +261,7 @@
     }
     // Repeat the sound every few seconds while the alert is up
     var t = Date.now();
-    var quiet = a.soundUntil && now() > a.soundUntil; // long alarms go silent after their sound time but stay on screen
+    var quiet = (a.soundUntil && now() > a.soundUntil) || (a.soundOnce && lastAlertSound); // sound stops after its time (or after one play) but the alert stays
     if (a.sound && a.sound !== 'none' && !quiet && t - lastAlertSound > (a.sound === 'pips' ? 7000 : 3000)) { lastAlertSound = t; playSound(a.sound); }
     if (a.ringingSince) { var mins = Math.floor((now() - a.ringingSince) / 60000); setTxt($('alert-sub'), (a.sub || '') + (mins >= 1 ? '  \u00B7  ' + mins + ' MIN AGO' : '')); }
   }
