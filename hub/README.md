@@ -36,6 +36,11 @@ Add the **Pokémon GO events** panel to a layout. Event data comes from LeekDuck
 ## iPhone app
 There's a companion iPhone app in [`ios/`](../ios/README.md): run the wall, upload photos to albums in bulk, private/shared notes, the task lists, reminders, and alerts from the wall on your phone (through the free ntfy app). It works offline and syncs when it's back on the home Wi-Fi. Build it with Xcode on a Mac; the README there has the steps.
 
+## Discord
+Admin → **Discord** has the setup steps (make a bot at discord.com/developers, paste its token, turn on *Message Content Intent*, invite it with the link the admin gives you, paste two channel IDs).
+- **Requests channel**: each new message becomes an item on the *Requests* task list (shows in Tasks panels and the app) with its own thread. Change its status from the admin or by typing `!start`, `!stop`, `!done`, `!reopen`, `!rename …` in the thread. Ticking it anywhere closes it in Discord.
+- **Log channel**: what happens on the wall: alarms, timers, alerts, Twitch, reminders, screens, sign-ins, photo uploads and hub restarts. Each kind can be switched off.
+
 ## People and Twitch alerts
 Admin → **People**: add each person with a PIN. They open `http://<hub>:8080/me` on their phone, pick their name and enter their PIN.
 - **Twitch**: add channels, ⭐ the ones you want full-screen alerts for, pick the sound (or upload your own) and which screens. First the admin adds free Twitch app keys: dev.twitch.tv/console/apps → Register Your Application (OAuth Redirect URL `http://localhost`, category Other, Confidential) → copy the Client ID and a New Secret into Settings → Twitch.

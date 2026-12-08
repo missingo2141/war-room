@@ -2,6 +2,12 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.18.0 — 2026-12-08
+- **Discord**: the hub runs a Discord bot (Admin → Discord).
+  - **Requests channel → checklist**: every new message becomes an item on the **Requests** task list (wall Tasks panels, the app, the admin) and gets its own thread. Start / stop / done / reopen and post updates from the admin, or type `!start`, `!stop`, `!done`, `!reopen`, `!rename …` in the thread. Ticking it on the wall or in the app closes it in Discord. The status shows as a reaction on the request and in the thread's name.
+  - **Log channel**: alarms, timers, alerts and red alerts, Twitch (live, offline, title and game changes), reminders, screens (offline/back, what people put on them), sign-ins, photo uploads, and hub restarts/updates. Each kind can be switched off. Nothing in the log can ping @everyone.
+- **Twitch alert sound length**: per channel on the people page: once, 5/10/30 s, 1 min, or the whole time the alert is up (as before).
+
 ## 1.17.4 — 2026-12-07
 - **UniFi Protect cameras get their RTSP address by themselves:** leave the address blank (or if a saved one is broken, like just `rtsps://`) and the hub asks Protect for it with the API key, switching RTSP on for that camera if needed. Nothing to copy.
 

@@ -541,10 +541,11 @@ function trainsPublic() {
 // ---------- Red alert (whole wall) ----------
 let redAlert = null; // { level: 'red'|'yellow', text, sound: 'repeat'|'once'|'off', since }
 function setRedAlert(b) {
-  if (!b || b.level === 'off') { redAlert = null; console.log('[red alert] stand down'); }
+  if (!b || b.level === 'off') { if (redAlert) dcLog('alerts', '✅ Red alert: stand down'); redAlert = null; console.log('[red alert] stand down'); }
   else {
     redAlert = { level: b.level === 'yellow' ? 'yellow' : 'red', text: str(b.text || '', 60), sound: ['repeat', 'once', 'off'].includes(b.sound) ? b.sound : 'once', since: Date.now() };
     console.log('[red alert]', redAlert.level);
+    dcLog('alerts', (redAlert.level === 'yellow' ? '🟡 **YELLOW ALERT**' : '🚨 **RED ALERT**') + (redAlert.text ? ' - ' + redAlert.text : ''));
   }
   broadcast();
 }
@@ -580,8 +581,11 @@ function cleanChannel(c) {
   const login = String(c.login || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '').slice(0, 25);
   if (login.length < 2) return null;
   const snd = String(c.sound || 'chime');
-  return { login, star: !!c.star, sound: SOUNDS.includes(snd) || (snd.startsWith('file:') && soundFileOk(snd.slice(5))) ? snd : 'chime', seconds: Math.max(10, Math.min(900, parseInt(c.seconds, 10) || 60)) };
+  return { login, star: !!c.star, sound: SOUNDS.includes(snd) || (snd.startsWith('file:') && soundFileOk(snd.slice(5))) ? snd : 'chime', seconds: Math.max(10, Math.min(900, parseInt(c.seconds, 10) || 60)),
+    soundSecs: [-1, 0, 5, 10, 30, 60].includes(parseInt(c.soundSecs, 10)) ? parseInt(c.soundSecs, 10) : -1 };
 }
+// How long a Twitch alert's sound plays: -1 the whole time it's up, 0 once, else that many seconds
+const twitchSoundFields = (secs, now) => (secs === 0 ? { soundOnce: true } : secs > 0 ? { soundUntil: now + secs * 1000 } : {});
 
 // ---------- Uploaded sounds (data/sounds): usable for Twitch alerts and anywhere a sound is picked ----------
 const SOUNDS_DIR = path.join(DATA_DIR, 'sounds');
@@ -635,11 +639,18 @@ async function pollTwitch() {
     // newly live (a new stream id) → alerts for everyone who starred that channel. Only channels that were
     // already being checked last time count, so a restart (or adding someone who's already live) doesn't set off alerts.
     const prevPolled = new Set(twitch.polledLogins ? twitch.polledLogins.split(',') : []);
+    const nm = l => (twitch.users[l] || {}).name || l;
     for (const [login, s] of Object.entries(live)) {
       const was = twitch.live[login];
+      if (was && was.id === s.id && prevPolled.has(login)) {
+        if (was.title !== s.title) dcLog('twitch', `✏️ **${nm(login)}** changed title: ${s.title}`);
+        if (was.game !== s.game) dcLog('twitch', `🎮 **${nm(login)}** switched to ${s.game || 'no category'}`);
+      }
       if ((was && was.id === s.id) || !prevPolled.has(login)) continue;
+      dcLog('twitch', `🟣 **${nm(login)}** is live${s.game ? ' - ' + s.game : ''}: ${s.title || ''} <https://twitch.tv/${login}>`);
       announceLive(login, s);
     }
+    for (const login of Object.keys(twitch.live)) if (!live[login] && prevPolled.has(login) && logins.includes(login)) dcLog('twitch', `⚫ **${nm(login)}** went offline`);
     twitch.live = live; twitch.at = Date.now(); twitch.error = ''; twitch.polledLogins = logins.slice().sort().join(',');
   } catch (e) {
     if (twitch.error !== e.message) console.log('[twitch]', e.message);
@@ -656,14 +667,14 @@ function announceLive(login, s, onlyUser) {
     const c = (u.twitch || []).find(x => x.login === login && x.star);
     if (!c) continue;
     const scr = (u.alertScreens || []).slice().sort(), key = scr.join(',');
-    if (!groups[key]) groups[key] = { displays: scr, sound: c.sound, seconds: c.seconds };
+    if (!groups[key]) groups[key] = { displays: scr, sound: c.sound, seconds: c.seconds, soundSecs: c.soundSecs === undefined ? -1 : c.soundSecs };
   }
   notifyPeople('twitch', { title: '🟣 ' + (who.name || login) + ' is live', text: (s.game ? s.game + ' · ' : '') + (s.title || ''), priority: 3, tags: 'tv', click: 'https://twitch.tv/' + login },
     u => (!onlyUser || u.id === onlyUser) && (u.twitch || []).some(x => x.login === login && x.star));
   for (const [key, g] of Object.entries(groups)) {
     raiseAlert({ title: who.name || login, sub: 'IS LIVE' + (s.game ? '  ·  ' + s.game : '') + (s.title ? '  ·  ' + s.title.slice(0, 70) : ''),
       color: 'purple', sound: g.sound, displays: g.displays, until: Date.now() + g.seconds * 1000, image: '/avatar/' + login,
-      source: 'twitch:' + login + ':' + key, kind: 'twitch' });
+      source: 'twitch:' + login + ':' + key, kind: 'twitch', ...twitchSoundFields(g.soundSecs, Date.now()) });
   }
 }
 setInterval(pollTwitch, 30000);
@@ -731,7 +742,8 @@ async function meApi(req, res, parts, user) {
     const login = String(body.login || '').toLowerCase(), c = (user.twitch || []).find(x => x.login === login) || { sound: 'chime', seconds: 20 };
     const who = twitch.users[login] || { name: login || 'Test streamer' };
     raiseAlert({ title: who.name || login, sub: 'IS LIVE  ·  TEST ALERT FROM ' + user.name.toUpperCase(), color: 'purple', sound: c.sound,
-      displays: user.alertScreens || [], until: now + Math.min(c.seconds, 30) * 1000, image: login ? '/avatar/' + login : '', source: 'twitch-test:' + user.id, kind: 'twitch' });
+      displays: user.alertScreens || [], until: now + Math.min(c.seconds, 30) * 1000, image: login ? '/avatar/' + login : '', source: 'twitch-test:' + user.id, kind: 'twitch',
+      ...twitchSoundFields(c.soundSecs === undefined ? -1 : c.soundSecs, now) });
     return json(res, 200, { ok: true });
   }
   if (kind === 'push' && method === 'POST') { // put something on any screens (it doesn't change their layouts)
@@ -747,14 +759,16 @@ async function meApi(req, res, parts, user) {
     if (body.type === 'countdown') panel = cleanPanel(Object.assign({}, body.panel, { type: 'countdown' }));
     if (!panel) return json(res, 400, { error: 'Unknown push' });
     for (const d of state.displays) if (ids.includes(d.id)) d.cast = panel;
+    dcLog('screens', `📺 **${user.name}** put ${body.type === 'stream' ? 'Twitch: ' + panel.channel : 'a countdown: ' + (panel.label || '')} on${dcScreens(ids) || ' the wall'}`);
     return done();
   }
   if (kind === 'screen' && method === 'POST') { // run one of their assigned screens
     const d = byId(state.displays, parts[3]);
     if (!d) return json(res, 404, { error: 'No such screen' });
-    if (body.stop) { delete d.cast; return done(); } // anyone may clear what they pushed
+    if (body.stop) { if (d.cast) dcLog('screens', `⏹️ **${user.name}** cleared ${d.name || d.id}`); delete d.cast; return done(); } // anyone may clear what they pushed
     if (!canRun(d.id)) return json(res, 403, { error: 'That screen isn\'t assigned to you' });
-    if (body.layoutId && byId(state.layouts, body.layoutId)) { d.layoutId = String(body.layoutId); delete d.cast; if (d.shuffle) d.shuffle.enabled = false; }
+    if (body.layoutId && byId(state.layouts, body.layoutId)) { d.layoutId = String(body.layoutId); delete d.cast; if (d.shuffle) d.shuffle.enabled = false;
+      dcLog('screens', `🖥️ **${user.name}** set ${d.name || d.id} to ${byId(state.layouts, body.layoutId).name}`); }
     return done();
   }
   if (APP_KINDS.includes(kind)) return appApi(req, res, parts, user, body, done);
@@ -831,15 +845,17 @@ function displayGone(id) {
     const o = offlineSince[id], d = byId(state.displays, id);
     if (!o || o.told || [...clients].some(c => !c.preview && c.id === id) || (d && d.sleep)) return;
     o.told = true;
+    dcLog('screens', `📴 **${(d && d.name) || 'Display ' + id}** has been offline for 3 minutes`);
     notifyPeople('hub', { title: '📴 ' + ((d && d.name) || 'Display ' + id) + ' is offline', text: 'It hasn\'t been connected for 3 minutes.', priority: 3, tags: 'warning' });
   }, 3 * 60000);
 }
 function displayBack(id) {
   const o = offlineSince[id]; delete offlineSince[id];
-  if (o && o.told) { const d = byId(state.displays, id); notifyPeople('hub', { title: '✅ ' + ((d && d.name) || 'Display ' + id) + ' is back', text: 'Back online after ' + Math.round((Date.now() - o.at) / 60000) + ' min.', priority: 2, tags: 'white_check_mark' }); }
+  if (o && o.told) { const d = byId(state.displays, id); dcLog('screens', `✅ **${(d && d.name) || 'Display ' + id}** is back online`); notifyPeople('hub', { title: '✅ ' + ((d && d.name) || 'Display ' + id) + ' is back', text: 'Back online after ' + Math.round((Date.now() - o.at) / 60000) + ' min.', priority: 2, tags: 'white_check_mark' }); }
 }
 setTimeout(() => {
   const updated = state._lastAppVersion && state._lastAppVersion !== APP_VERSION;
+  dcLog('hub', updated ? `⬆️ Hub updated to ${APP_VERSION} (was ${state._lastAppVersion})` : `🔄 Hub restarted (${APP_VERSION})`);
   notifyPeople('hub', updated ? { title: '⬆️ War Room hub updated', text: 'Now on ' + APP_VERSION + ' (was ' + state._lastAppVersion + ').', priority: 2, tags: 'arrow_up' }
     : { title: '🔄 War Room hub restarted', text: 'Running ' + APP_VERSION + '.', priority: 2, tags: 'arrows_counterclockwise' });
   state._lastAppVersion = APP_VERSION; saveState();
@@ -852,6 +868,7 @@ function checkReminders(now) {
     if (r.done || r.deleted || !r.at || r.at > now || r.firedAt >= r.at) continue;
     r.firedAt = r.at; changed = true;
     const u = byId(state.users, r.owner);
+    dcLog('reminders', `🔔 Reminder${u ? ' for **' + u.name + '**' : ''}: ${r.text}${dcScreens(r.displays)}`);
     if (r.displays && r.displays.length) raiseAlert({ title: str(r.text, 40), sub: 'REMINDER' + (u ? '  ·  ' + u.name.toUpperCase() : ''), color: color(r.color || 'amber'),
       sound: sound(r.sound || 'chime'), flash: true, displays: r.displays, until: now + 5 * 60000, source: 'reminder:' + r.id });
     if (r.phone !== false && u && ntfyOf(u).on.reminders) ntfySend(u, { title: '🔔 Reminder', text: r.text, priority: 4, tags: 'bell' });
@@ -866,6 +883,7 @@ function checkReminders(now) {
 }
 setInterval(() => { if (checkReminders(Date.now())) { saveState(); broadcast(); } }, 5000);
 
+const dcPhotos = {};
 async function appApi(req, res, parts, user, body, done) {
   const kind = parts[2], id = cleanId(parts[3]), sub = cleanId(parts[4]), method = req.method, now = Date.now();
   const q = new URL(req.url, 'http://x').searchParams;
@@ -913,7 +931,7 @@ async function appApi(req, res, parts, user, body, done) {
     }
     const it = sub && byId(l.items, sub);
     if (!it) return json(res, method === 'DELETE' ? 200 : 404, method === 'DELETE' ? { ok: true, gone: true } : { error: 'No such task' });
-    if (method === 'PUT') { if (body.text !== undefined) it.text = str(body.text, 120); if (body.done !== undefined) it.done = !!body.done; return done(); }
+    if (method === 'PUT') { if (body.text !== undefined) it.text = str(body.text, 120); if (body.done !== undefined) { it.done = !!body.done; it.doneBy = user.name; } return done(); }
     if (method === 'DELETE') { l.items = l.items.filter(x => x !== it); return done(); }
   }
   // ----- Photos: raw JPEG/PNG upload into an album (sub-folder of the photos folder) -----
@@ -943,6 +961,8 @@ async function appApi(req, res, parts, user, body, done) {
     if (!ok) { try { fs.unlinkSync(tmp); } catch (e) { /* gone */ } return json(res, 400, { error: 'Upload was cut short' }); }
     fs.renameSync(tmp, dest);
     clearTimeout(appApi.scanT); appApi.scanT = setTimeout(scanPhotos, 1500);
+    const pk = user.name + '|' + album; dcPhotos[pk] = (dcPhotos[pk] || 0) + 1;
+    if (!dcPhotos._t) dcPhotos._t = setTimeout(() => { for (const [k, n] of Object.entries(dcPhotos)) if (k !== '_t') { const [who, alb] = k.split('|'); dcLog('photos', `🖼️ **${who}** uploaded ${n} photo${n === 1 ? '' : 's'} to ${alb || 'the main folder'}`); } for (const k of Object.keys(dcPhotos)) delete dcPhotos[k]; }, 60000);
     if (!appApi.lastLog || now - appApi.lastLog > 10000) { appApi.lastLog = now; console.log(`[photos] ${user.name} is uploading to ${album || 'the main folder'}`); }
     return json(res, 200, { ok: true, album, name });
   }
@@ -993,9 +1013,300 @@ async function appApi(req, res, parts, user, body, done) {
     else if (sub === 'restart') { t.running = true; t.accumulated = 0; t.startedAt = now; }
     else if (sub === 'add') { const sec = Number(body.seconds) || 0; t.accumulated += (t.mode === 'countdown' ? -sec : sec) * 1000; }
     else return json(res, 400, { error: 'start, pause, reset, restart or add' });
+    dcLog('timers', `⏱️ **${user.name}** ${{ start: 'started', pause: 'paused', reset: 'reset', restart: 'restarted', add: 'changed' }[sub]} the timer **${t.name}**`);
     return done();
   }
   if (kind === 'alerts' && id && method === 'POST' && sub === 'dismiss') { dismissAlert(id); return json(res, 200, { ok: true }); }
+  return json(res, 404, { error: 'Not found' });
+}
+
+
+// ---------- Discord: a requests channel that becomes a checklist (one thread per request), and a log channel ----------
+// The hub runs a small Discord bot using only Discord's web API (no extra software): every few seconds it looks
+// for new messages in the requests channel, turns each into an item on the "Requests" task list (so it shows on
+// the wall and in the app) plus a thread for talking about it, and keeps the two in step. Everything that happens
+// on the wall can also be posted to a log channel.
+const DC_EVENTS = [
+  ['requests', 'Requests (new, started, stopped, done)'], ['alarms', 'Alarms'], ['timers', 'Timers'], ['alerts', 'Alerts on the wall & red alert'],
+  ['twitch', 'Twitch (live, offline, title/game changes)'], ['reminders', 'Reminders'], ['screens', 'Screens (offline/back, what people put on them)'],
+  ['people', 'People signing in'], ['photos', 'Photo uploads'], ['hub', 'Hub restarts & updates']];
+const DC_STATUS = { new: { icon: '🆕', word: 'New' }, started: { icon: '▶️', word: 'Started' }, stopped: { icon: '⏸️', word: 'Stopped' },
+  done: { icon: '✅', word: 'Done' }, removed: { icon: '🗑️', word: 'Removed' } };
+const dcCfg = () => { if (!state.discord) state.discord = { token: '', requestsChannel: '', logChannel: '', after: '', on: {} }; if (!state.discord.on) state.discord.on = {}; return state.discord; };
+const dcReqs = () => { if (!Array.isArray(state.discordRequests)) state.discordRequests = []; return state.discordRequests; };
+const dc = { me: null, app: '', error: '', logError: '', channels: {}, busy: false, logQ: [], patches: {}, lastThreadPoll: {}, warnedEmpty: false };
+const snowflakeNow = () => ((BigInt(Date.now()) - 1420070400000n) << 22n).toString();
+const sfMax = (a, b) => (!a ? b : !b ? a : (BigInt(a) > BigInt(b) ? a : b));
+const dcSleep = ms => new Promise(r => setTimeout(r, ms));
+let dcChain = Promise.resolve();
+// One request at a time; waits politely when Discord says "slow down" (unless told not to, e.g. thread renames that can be held for minutes)
+function dcApi(method, p, body, opts) {
+  const run = async () => {
+    const token = dcCfg().token;
+    if (!token) throw new Error('No Discord bot token');
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await fetch((process.env.DISCORD_API || 'https://discord.com/api/v10') + p, { method, signal: AbortSignal.timeout(15000),
+        headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json', 'User-Agent': `DiscordBot (https://github.com/missingo2141/war-room, ${APP_VERSION})` },
+        body: body ? JSON.stringify(body) : undefined });
+      const txt = await r.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { /* not JSON */ }
+      if (r.status === 429) {
+        const wait = Math.max(0.5, Number((j && j.retry_after) || r.headers.get('retry-after') || 2));
+        if (opts && opts.noWait && wait > 5) { const e = new Error('rate limited'); e.retryAfter = wait; throw e; }
+        await dcSleep(Math.min(wait, 30) * 1000 + 150); continue;
+      }
+      if (!r.ok) {
+        const code = j && j.code, msg = (j && j.message) || txt.slice(0, 120);
+        const hint = r.status === 401 ? ' - the bot token is wrong (Discord Developer Portal → your app → Bot → Reset Token)'
+          : code === 50001 || code === 50013 ? ' - the bot can\'t see or post in that channel: invite it with the link in the admin, and check the channel\'s permissions'
+          : code === 10003 ? ' - no channel with that ID (right-click the channel → Copy Channel ID)' : '';
+        const e = new Error(`Discord ${r.status}: ${msg}${hint}`); e.status = r.status; e.code = code; throw e;
+      }
+      return j;
+    }
+    throw new Error('Discord kept saying slow down');
+  };
+  const out = dcChain.then(run, run);
+  dcChain = out.catch(() => {});
+  return out;
+}
+const dcSend = (channel, content) => dcApi('POST', `/channels/${channel}/messages`, { content: String(content).slice(0, 1990), allowed_mentions: { parse: [] } });
+const dcReact = (channel, msg, emoji, remove) => dcApi(remove ? 'DELETE' : 'PUT', `/channels/${channel}/messages/${msg}/reactions/${encodeURIComponent(emoji)}/@me`).catch(() => {});
+
+// ----- log channel: lines are collected and sent a few at a time -----
+const dcScreens = ids => (ids && ids.length ? ' (' + ids.map(i => { const d = byId(state.displays, i); return d ? d.name || i : i; }).join(', ') + ')' : '');
+function dcForAlert(a) {
+  const src = String(a.source || ''), t = '**' + a.title + '**', where = dcScreens(a.displays);
+  if (src.startsWith('twitch') || src.startsWith('reminder:')) return;
+  if (src.startsWith('alarm:')) dcLog('alarms', `⏰ Alarm ${t} ringing${a.sub === 'TEST' ? ' (test)' : ''}${where}`);
+  else if (src.startsWith('timer:')) dcLog('timers', `⏱️ Timer ${t}: time's up${where}`);
+  else dcLog('alerts', `⚠️ Alert on the wall: ${t}${a.sub ? ' - ' + a.sub : ''}${where}`);
+}
+const dcCatFor = a => { const s0 = String(a.source || ''); return s0.startsWith('alarm:') ? 'alarms' : s0.startsWith('timer:') ? 'timers' : s0.startsWith('reminder:') ? 'reminders' : s0.startsWith('twitch') ? 'twitch' : 'alerts'; };
+function dcLog(cat, line) {
+  const c = dcCfg();
+  if (!c.token || !c.logChannel || c.on[cat] === false) return;
+  dc.logQ.push(String(line).replace(/@(everyone|here)/g, '@​$1').slice(0, 500));
+  if (dc.logQ.length > 200) dc.logQ.splice(0, dc.logQ.length - 200);
+}
+async function dcFlushLog() {
+  const c = dcCfg();
+  if (!dc.logQ.length || !c.token || !c.logChannel || dc.flushing) return;
+  dc.flushing = true;
+  try {
+    while (dc.logQ.length) {
+      let msg = '';
+      while (dc.logQ.length && (msg + dc.logQ[0]).length < 1900) msg += (msg ? '\n' : '') + dc.logQ.shift();
+      if (!msg) msg = dc.logQ.shift().slice(0, 1900);
+      await dcSend(c.logChannel, msg);
+      dc.logError = '';
+    }
+  } catch (e) { dc.logError = e.message; if (!dc.logErrShown) { console.log('[discord] log channel:', e.message); dc.logErrShown = true; } }
+  finally { dc.flushing = false; }
+}
+setInterval(dcFlushLog, 3000);
+
+// ----- requests -----
+function dcList() {
+  let l = byId(state.lists, 'requests');
+  if (!l) { l = { id: 'requests', name: 'Requests', items: [] }; state.lists.push(l); }
+  return l;
+}
+const dcItemText = r => (r.status === 'started' ? '▶ ' : r.status === 'stopped' ? '⏸ ' : '') + r.text;
+const dcThreadName = r => (DC_STATUS[r.status].icon + ' ' + r.text).slice(0, 95);
+function dcSyncItem(r) {
+  const l = dcList(), it = byId(l.items, 'dc-' + r.id);
+  if (r.status === 'removed') { if (it) l.items = l.items.filter(x => x !== it); return; }
+  if (it) { it.text = dcItemText(r).slice(0, 120); it.done = r.status === 'done'; }
+  else l.items.push({ id: 'dc-' + r.id, text: dcItemText(r).slice(0, 120), done: r.status === 'done', by: r.by });
+}
+// Thread renames are limited by Discord to 2 per 10 minutes, so they're queued: the newest wins
+function dcPatchThread(r, wasClosed) {
+  if (!r.threadId) return;
+  const prev = dc.patches[r.threadId] || {};
+  dc.patches[r.threadId] = { name: dcThreadName(r), archived: r.status === 'done' || r.status === 'removed', reopen: !!(wasClosed || prev.reopen), notBefore: prev.notBefore || 0 };
+}
+async function dcRunPatches() {
+  for (const [tid, p] of Object.entries(dc.patches)) {
+    if (p.notBefore > Date.now()) continue;
+    try {
+      if (!p.archived && p.reopen) await dcApi('PATCH', `/channels/${tid}`, { archived: false }, { noWait: true }).catch(e => { if (e.retryAfter) throw e; });
+      await dcApi('PATCH', `/channels/${tid}`, p.archived ? { name: p.name, archived: true } : { name: p.name }, { noWait: true });
+      if (dc.patches[tid] === p) delete dc.patches[tid];
+    } catch (e) {
+      if (e.retryAfter) { p.notBefore = Date.now() + e.retryAfter * 1000 + 1000; continue; }
+      if (e.status === 404 || e.status === 403) delete dc.patches[tid];
+      console.log('[discord] thread update:', e.message);
+    }
+  }
+}
+async function dcSetStatus(r, status, by, quiet) {
+  if (!DC_STATUS[status] || r.status === status) return;
+  const old = r.status;
+  r.status = status; r.updatedAt = Date.now();
+  dcSyncItem(r); saveState(); broadcast();
+  const s = DC_STATUS[status], c = dcCfg();
+  dcLog('requests', `${s.icon} **${r.text}** - ${s.word.toLowerCase()}${by ? ' by ' + by : ''}`);
+  if (!c.token) return;
+  try {
+    if (r.threadId && !quiet) await dcSend(r.threadId, `${s.icon} **${s.word}**${by ? ' by ' + by : ''}`);
+    await dcReact(c.requestsChannel, r.id, DC_STATUS[old].icon, true);
+    if (status !== 'removed') await dcReact(c.requestsChannel, r.id, s.icon);
+  } catch (e) { dc.error = e.message; }
+  dcPatchThread(r, old === 'done' || old === 'removed');
+}
+async function dcNote(r, text, by) {
+  r.note = str(text, 300); r.noteBy = by || ''; r.updatedAt = Date.now(); saveState(); broadcast();
+  dcLog('requests', `📝 **${r.text}** - ${by ? by + ': ' : ''}${r.note}`);
+  if (r.threadId) await dcSend(r.threadId, `📝 ${by ? '**' + by + ':** ' : ''}${r.note}`).catch(e => { dc.error = e.message; });
+}
+async function dcNewRequest(m) {
+  const c = dcCfg();
+  const content = String(m.content || '').trim();
+  const first = content.split('\n').map(x => x.trim()).find(Boolean) || (m.attachments && m.attachments.length ? '(picture)' : '');
+  const by = (m.member && m.member.nick) || m.author.global_name || m.author.username;
+  const r = { id: m.id, text: first.replace(/\s+/g, ' ').slice(0, 110), full: content.slice(0, 1500), by, status: 'new', threadId: '', after: '',
+    createdAt: Date.parse(m.timestamp) || Date.now(), updatedAt: Date.now(), note: '', guild: dc.channels[c.requestsChannel] && dc.channels[c.requestsChannel].guild };
+  dcReqs().push(r); dcSyncItem(r); saveState(); broadcast();
+  console.log(`[discord] new request from ${by}: ${r.text}`);
+  dcLog('requests', `🆕 New request from **${by}**: ${r.text}`);
+  try {
+    if (m.thread && m.thread.id) r.threadId = m.thread.id;   // someone already made a thread on it
+    else {
+      const t = await dcApi('POST', `/channels/${c.requestsChannel}/messages/${m.id}/threads`, { name: dcThreadName(r), auto_archive_duration: 10080 });
+      r.threadId = t.id;
+    }
+    r.after = snowflakeNow();
+    await dcSend(r.threadId, '📋 Added to the War Room checklist.\nReply here with **!start**, **!stop**, **!done** or **!reopen**. Anything else you write is kept as the latest update.');
+    await dcReact(c.requestsChannel, m.id, DC_STATUS.new.icon);
+  } catch (e) { dc.error = e.message; console.log('[discord] could not make a thread:', e.message); }
+  saveState();
+}
+// Commands typed in a request's thread
+async function dcThreadMessage(r, m) {
+  const by = (m.member && m.member.nick) || m.author.global_name || m.author.username;
+  const t = String(m.content || '').trim(), cmd = t.toLowerCase().split(/\s+/)[0];
+  if (cmd === '!start' || cmd === '!resume') return dcSetStatus(r, 'started', by);
+  if (cmd === '!stop' || cmd === '!pause') return dcSetStatus(r, 'stopped', by);
+  if (cmd === '!done' || cmd === '!close' || cmd === '!finish') return dcSetStatus(r, 'done', by);
+  if (cmd === '!reopen' || cmd === '!new') return dcSetStatus(r, 'new', by);
+  if (cmd === '!rename' && t.slice(7).trim()) { r.text = t.slice(7).trim().slice(0, 110); dcSyncItem(r); dcPatchThread(r); saveState(); broadcast(); return; }
+  if (t && !t.startsWith('!')) { r.note = t.slice(0, 300); r.noteBy = by; r.updatedAt = Date.now(); saveState(); broadcast(); }
+}
+async function dcChannelInfo(id) {
+  if (!id) return null;
+  if (dc.channels[id] && Date.now() - dc.channels[id].at < 3600000) return dc.channels[id];
+  const ch = await dcApi('GET', `/channels/${id}`);
+  dc.channels[id] = { name: ch.name, guild: ch.guild_id, at: Date.now() };
+  return dc.channels[id];
+}
+async function dcTick() {
+  const c = dcCfg();
+  if (!c.token || dc.busy) return;
+  dc.busy = true;
+  try {
+    if (!dc.me) {
+      dc.me = await dcApi('GET', '/users/@me');
+      try { dc.app = (await dcApi('GET', '/oauth2/applications/@me')).id; } catch (e) { dc.app = dc.me.id; }
+      console.log(`[discord] signed in as ${dc.me.username}`);
+    }
+    if (c.logChannel) await dcChannelInfo(c.logChannel).catch(e => { dc.logError = e.message; });
+    if (c.requestsChannel) {
+      await dcChannelInfo(c.requestsChannel);
+      if (!c.after) { c.after = snowflakeNow(); saveState(); }   // start from now: older messages aren't imported
+      const got = await dcApi('GET', `/channels/${c.requestsChannel}/messages?after=${c.after}&limit=50`) || [];
+      got.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+      for (const m of got) {
+        c.after = sfMax(c.after, m.id);
+        if (m.author && m.author.bot) continue;
+        if (![0, 19].includes(m.type)) continue;
+        if (!String(m.content || '').trim() && !(m.attachments || []).length) {
+          dc.error = 'Messages arrive empty: in the Discord Developer Portal → your app → Bot, turn on MESSAGE CONTENT INTENT';
+          continue;
+        }
+        if (String(m.content || '').trim().startsWith('!')) continue;
+        if (dcReqs().some(r => r.id === m.id)) continue;
+        await dcNewRequest(m);
+      }
+      saveState();
+      // threads: open ones every ~20 s, finished ones every ~2 min for a week (so !reopen works)
+      const now = Date.now();
+      for (const r of dcReqs()) {
+        if (!r.threadId || r.status === 'removed') continue;
+        const every = r.status === 'done' ? 120000 : 20000;
+        if (r.status === 'done' && now - r.updatedAt > 7 * 86400000) continue;
+        if (now - (dc.lastThreadPoll[r.id] || 0) < every) continue;
+        dc.lastThreadPoll[r.id] = now;
+        try {
+          const msgs = await dcApi('GET', `/channels/${r.threadId}/messages?after=${r.after || r.threadId}&limit=20`) || [];
+          msgs.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+          for (const m of msgs) {
+            r.after = sfMax(r.after, m.id);
+            if (m.author && !m.author.bot) await dcThreadMessage(r, m);
+          }
+        } catch (e) { if (e.status === 404) { r.threadId = ''; } }
+      }
+    }
+    // the checklist on the wall/app/admin changed? (ticked, unticked, deleted)
+    const l = byId(state.lists, 'requests');
+    if (l) for (const r of dcReqs()) {
+      if (r.status === 'removed') continue;
+      const it = byId(l.items, 'dc-' + r.id);
+      if (!it) await dcSetStatus(r, 'removed', 'the checklist');
+      else if (it.done && r.status !== 'done') await dcSetStatus(r, 'done', it.doneBy || 'the checklist');
+      else if (!it.done && r.status === 'done') await dcSetStatus(r, 'new', 'the checklist');
+    }
+    await dcRunPatches();
+    // forget finished requests after 30 days
+    const keep = dcReqs().filter(r => !((r.status === 'done' || r.status === 'removed') && Date.now() - r.updatedAt > 30 * 86400000));
+    if (keep.length !== dcReqs().length) { state.discordRequests = keep; saveState(); }
+    if (!/MESSAGE CONTENT/.test(dc.error)) dc.error = '';
+  } catch (e) {
+    if (dc.error !== e.message) console.log('[discord]', e.message);
+    dc.error = e.message;
+    if (e.status === 401) dc.me = null;
+  } finally { dc.busy = false; }
+}
+setInterval(dcTick, 8000);
+setTimeout(dcTick, 4000);
+function dcPublic() {
+  const c = dcCfg();
+  const perms = (1n << 10n) | (1n << 11n) | (1n << 6n) | (1n << 16n) | (1n << 14n) | (1n << 34n) | (1n << 35n) | (1n << 38n);
+  return { hasToken: !!c.token, tokenHint: c.token ? '••••••••' + c.token.slice(-4) : '', requestsChannel: c.requestsChannel, logChannel: c.logChannel, on: c.on,
+    events: DC_EVENTS, bot: dc.me ? (dc.me.global_name || dc.me.username) : '', error: dc.error, logError: dc.logError,
+    channelNames: { requests: (dc.channels[c.requestsChannel] || {}).name || '', log: (dc.channels[c.logChannel] || {}).name || '' },
+    invite: dc.app ? `https://discord.com/oauth2/authorize?client_id=${dc.app}&scope=bot&permissions=${perms}` : '',
+    requests: dcReqs().filter(r => r.status !== 'removed').slice(-100).reverse().map(r => ({ id: r.id, text: r.text, full: r.full, by: r.by, status: r.status,
+      note: r.note, noteBy: r.noteBy, createdAt: r.createdAt, updatedAt: r.updatedAt,
+      url: r.threadId && r.guild ? `https://discord.com/channels/${r.guild}/${r.threadId}` : '' })) };
+}
+async function discordApi(req, res, parts, body) {
+  const c = dcCfg(), sub = parts[3], id = parts[4];
+  if (req.method === 'PUT' && !sub) {
+    if (body.token !== undefined && !/^•/.test(body.token)) { c.token = String(body.token || '').trim().replace(/^Bot\s+/i, '').slice(0, 200); dc.me = null; dc.error = ''; }
+    const chan = v => String(v || '').replace(/[^0-9]/g, '').slice(0, 25);
+    if (body.requestsChannel !== undefined && chan(body.requestsChannel) !== c.requestsChannel) { c.requestsChannel = chan(body.requestsChannel); c.after = ''; }
+    if (body.logChannel !== undefined) { c.logChannel = chan(body.logChannel); dc.logError = ''; dc.logErrShown = false; }
+    if (body.on && typeof body.on === 'object') for (const [k] of DC_EVENTS) c.on[k] = body.on[k] !== false;
+    saveState(); setTimeout(dcTick, 300);
+    return json(res, 200, { ok: true, discord: dcPublic() });
+  }
+  if (req.method === 'POST' && sub === 'test') {
+    try {
+      dc.me = null; await dcTick();
+      if (!dc.me) throw new Error(dc.error || 'Could not sign in');
+      if (c.logChannel) await dcSend(c.logChannel, '👋 War Room hub connected - this channel gets the log.');
+      if (c.requestsChannel) await dcApi('GET', `/channels/${c.requestsChannel}/messages?limit=1`);
+      return json(res, 200, { ok: true, discord: dcPublic() });
+    } catch (e) { return json(res, 200, { ok: false, error: e.message, discord: dcPublic() }); }
+  }
+  if (sub === 'requests' && id && req.method === 'POST') {
+    const r = dcReqs().find(x => x.id === id);
+    if (!r) return json(res, 404, { error: 'No such request' });
+    const cu = currentUser(req), by = (cu && cu.name) || 'the admin';
+    if (body.status) await dcSetStatus(r, String(body.status), by);
+    if (body.note) await dcNote(r, body.note, by);
+    return json(res, 200, { ok: true });
+  }
   return json(res, 404, { error: 'Not found' });
 }
 
@@ -1093,10 +1404,13 @@ function raiseAlert(a) {
   alerts.push(alert);
   console.log(`[alert] ${alert.title}`);
   try { phoneForAlert(alert); } catch (e) { console.log('[ntfy]', e.message); }
+  try { dcForAlert(alert); } catch (e) { console.log('[discord]', e.message); }
   broadcast();
   return alert;
 }
 function dismissAlert(id) {
+  const gone = alerts.find(a => a.id === id);
+  if (gone && !String(gone.source || '').startsWith('twitch')) { try { dcLog(dcCatFor(gone), `✋ Dismissed: **${gone.title}**`); } catch (e) { /* not ready */ } }
   const before = alerts.length;
   alerts = alerts.filter(a => a.id !== id);
   if (alerts.length !== before) broadcast();
@@ -2093,6 +2407,7 @@ async function publicApi(req, res, parts) {
     sessions[tok] = { userId: u.id, exp: Date.now() + SESSION_DAYS * 86400000, device }; saveSessions();
     res.setHeader('Set-Cookie', `wr_user=${tok}; Path=/; Max-Age=${SESSION_DAYS * 86400}; SameSite=Lax; HttpOnly`);
     console.log(`[people] ${u.name} signed in` + (device ? ' on ' + device : ''));
+    dcLog('people', `👤 **${u.name}** signed in` + (device ? ' on ' + device : ''));
     return json(res, 200, { ok: true, token: tok, user: userPublic(u) });
   }
   if (req.method === 'POST' && kind === 'logout') {
@@ -2144,6 +2459,7 @@ async function api(req, res, parts) {
   const body = (method === 'POST' || method === 'PUT') && !isUpload ? await readBody(req) : {};
   const done = (obj) => { saveState(); broadcast(); json(res, 200, obj || { ok: true }); };
   const now = Date.now();
+  if (kind === 'discord') return discordApi(req, res, parts, body);
 
   if (kind === 'state' && method === 'GET') {
     const online = {};
@@ -2158,7 +2474,7 @@ async function api(req, res, parts) {
     const mask = v => v ? '••••••••' + String(v).slice(-4) : '';
     const settings = { ...state.settings, tfnswKey: mask(state.settings.tfnswKey), twitchSecret: mask(state.settings.twitchSecret) };
     const allLogins = allTwitchLogins();
-    return json(res, 200, { ...state, users: state.users.map(userOwn), soundFiles: soundFiles(), twitchInfo: { ready: twitchReady(), error: twitch.error, at: twitch.at, channels: allLogins.length, live: Object.keys(twitch.live).length },
+    return json(res, 200, { ...state, discord: dcPublic(), discordRequests: undefined, users: state.users.map(userOwn), soundFiles: soundFiles(), twitchInfo: { ready: twitchReady(), error: twitch.error, at: twitch.at, channels: allLogins.length, live: Object.keys(twitch.live).length },
       settings, cameras, redAlert, live: { trainsError: trains.error, trainsNet: trains.net ? trains.net.lines.length : 0, trainsNetError: trains.netError, trainsCount: trains.list.length, trainsAt: trains.at, flightsError: flights.error, flightsCount: flights.ac.length, flightsAt: flights.at, flightsSource: flights.source }, ffmpeg: !!findFfmpeg(), supervised: SUPERVISED, online, showing, alerts, nextAlarms, soundStatus, jsErrors, configErrors, demo: demoPublic(), serverNow: now, version: VERSION, appVersion: APP_VERSION, pinRequired: !!ADMIN_PIN,
       https: httpsInfo });
   }
