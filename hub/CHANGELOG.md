@@ -2,6 +2,9 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.18.1 — 2026-12-17
+- **Set all Twitch channels at once** (people page → Twitch → ⚙ Set all channels): sound, time on screen, how long the sound plays, and alerts on/off for every channel in one go. Anything left on "keep each" stays as it is.
+
 ## 1.18.0 — 2026-12-08
 - **Discord**: the hub runs a Discord bot (Admin → Discord).
   - **Requests channel → checklist**: every new message becomes an item on the **Requests** task list (wall Tasks panels, the app, the admin) and gets its own thread. Start / stop / done / reopen and post updates from the admin, or type `!start`, `!stop`, `!done`, `!reopen`, `!rename …` in the thread. Ticking it on the wall or in the app closes it in Discord. The status shows as a reaction on the request and in the thread's name.

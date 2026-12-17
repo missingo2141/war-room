@@ -119,6 +119,14 @@ function render(){
     ${!ME.twitchReady ? '<p class="err">The admin needs to add the Twitch app keys (admin page → Settings → Twitch) before channels can be checked.</p>' : ME.twitchError ? `<p class="err">Twitch: ${esc(ME.twitchError)}</p>` : ''}
     <div class="row"><input id="add-chan" class="grow" placeholder="Add a channel (name or twitch.tv link)" onkeydown="if(event.key==='Enter')addChan()"><button class="go" onclick="addChan()">Add</button></div>
     <p class="muted" style="margin:8px 0 0">Tap ⭐ for a full-screen alert on the wall when they go live. Tap a channel for its sound and more.</p>
+    ${chans.length > 1 ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">⚙ Set all ${chans.length} channels at once</summary>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+        <label class="muted">Sound <select id="all-snd"><option value="">keep each</option>${ME.sounds.map(x => `<option value="${esc(x)}">${esc(soundLabel(x))}</option>`).join('')}</select></label>
+        <label class="muted">On screen <select id="all-secs"><option value="">keep each</option>${[[30,'30 s'],[60,'1 min'],[120,'2 min'],[300,'5 min'],[900,'15 min']].map(([v,n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+        <label class="muted">Sound plays <select id="all-ssecs"><option value="">keep each</option>${[[0,'once'],[5,'5 s'],[10,'10 s'],[30,'30 s'],[60,'1 min'],[-1,'the whole time']].map(([v,n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+        <label class="muted">Alerts <select id="all-star"><option value="">keep each</option><option value="1">⭐ on for all</option><option value="0">off for all</option></select></label>
+        <button class="go" onclick="applyAll()">Apply to all</button>
+      </div></details>` : ''}
     <div style="margin-top:6px">${chans.map(c => chanRow(c, st[c.login] || {})).join('') || '<p class="muted">No channels yet.</p>'}</div>
   </section>
   <section><h2>🔔 Where my alerts show</h2>
@@ -160,6 +168,15 @@ function addChan(){
   if (v.length < 2) return toast('Type a Twitch channel name', true);
   if (ME.user.twitch.some(c => c.login === v)) return toast('Already on your list');
   saveSettings({ twitch: ME.user.twitch.concat([{ login: v, star: true, sound: 'chime', seconds: 60 }]) }, 'Added ' + v + ' — alerts on');
+}
+function applyAll(){
+  const patch = {}, snd = $('#all-snd').value, secs = $('#all-secs').value, ss = $('#all-ssecs').value, star = $('#all-star').value;
+  if (snd) patch.sound = snd;
+  if (secs) patch.seconds = +secs;
+  if (ss !== '') patch.soundSecs = +ss;
+  if (star !== '') patch.star = star === '1';
+  if (!Object.keys(patch).length) return toast('Pick at least one thing to change', true);
+  saveSettings({ twitch: ME.user.twitch.map(c => Object.assign({}, c, patch)) }, 'Updated all ' + ME.user.twitch.length + ' channels');
 }
 function setChan(login, patch, msg){ saveSettings({ twitch: ME.user.twitch.map(c => c.login === login ? Object.assign({}, c, patch) : c) }, msg); }
 function removeChan(login){ if (confirm('Remove ' + login + '?')) saveSettings({ twitch: ME.user.twitch.filter(c => c.login !== login) }, 'Removed'); }
