@@ -36,6 +36,9 @@ Add the **Pokémon GO events** panel to a layout. Event data comes from LeekDuck
 ## iPhone app
 There's a companion iPhone app in [`ios/`](../ios/README.md): run the wall, upload photos to albums in bulk, private/shared notes, the task lists, reminders, and alerts from the wall on your phone (through the free ntfy app). It works offline and syncs when it's back on the home Wi-Fi. Build it with Xcode on a Mac; the README there has the steps.
 
+## Droid Tycoon timers
+Add a **Droid Tycoon timers** panel to a layout. It counts down to the next World Mission (every 35 minutes, 5 minutes long, the same on every server), shows the next or current global event, the bonuses running now, mini events and (optionally) blueprint timers. Sounds and a full-screen flash for mission/event starts can be switched on or off in the panel. There's no public feed for events, so the schedule lives in **Admin → Droid Tycoon**: it comes with the known schedule; add new events (in UTC, with their bonuses) as they're announced. Which World Mission comes next isn't published; tap it there when it appears in game and the wall shows it.
+
 ## Discord
 Admin → **Discord** has the setup steps (make a bot at discord.com/developers, paste its token, turn on *Message Content Intent*, invite it with the link the admin gives you, paste two channel IDs).
 - **Requests channel**: each new message becomes an item on the *Requests* task list (shows in Tasks panels and the app) with its own thread. Change its status from the admin or by typing `!start`, `!stop`, `!done`, `!reopen`, `!rename …` in the thread. Ticking it anywhere closes it in Discord.

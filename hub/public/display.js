@@ -697,6 +697,134 @@
     if (ev.s - t < 48 * 3600000) txt += ' · <b>in ' + pogoSpan(ev.s - t) + '</b>';
     return txt;
   }
+  // --- Star Wars: Droid Tycoon (Fortnite): world missions, events, bonuses, blueprints ---
+  function dyDur(ms) {
+    var s = Math.max(0, Math.ceil(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + ':' + pad2(m) + ':' + pad2(s % 60);
+    return pad2(m) + ':' + pad2(s % 60);
+  }
+  function dyWhen(ms, t, h12) {
+    var dd = zoned(homeTz(), ms), today = zoned(homeTz(), t), tomorrow = zoned(homeTz(), t + 86400000);
+    var same = function (a, b) { return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate(); };
+    var day = same(dd, today) ? 'TODAY' : same(dd, tomorrow) ? 'TOMORROW' : DAYS[dd.getUTCDay()] + ' ' + dd.getUTCDate() + ' ' + MONTHS[dd.getUTCMonth()];
+    return day + ' ' + pogoClock(ms, h12);
+  }
+  function dySet(el, html) { if (el && el.innerHTML !== html) el.innerHTML = html; }
+  TYPES.droid = {
+    build: function (o) {
+      var p = o.cfg;
+      o.el.innerHTML = '<div class="dy"><div class="dy-in"><div class="dy-title"></div>' +
+        (p.showMission ? '<div class="dy-box dy-mission"><div class="dy-lbl"></div><div class="dy-big"></div><div class="dy-sub"></div></div>' : '') +
+        (p.showEvent ? '<div class="dy-box dy-event"><div class="dy-lbl">GLOBAL EVENT</div><div class="dy-ename"></div><div class="dy-etime"></div></div>' : '') +
+        (p.showBonuses ? '<div class="dy-bonus"></div>' : '') +
+        (p.showMinis ? '<div class="dy-minis"></div>' : '') +
+        (p.showBlueprints ? '<div class="dy-bp"></div>' : '') + '</div></div>';
+      var c = colorOf(p.color), title = o.el.querySelector('.dy-title');
+      title.style.color = c.lit; setTxt(title, p.title || '');
+      if (!p.title) title.style.display = 'none';
+      o.dyQ = function (s) { return o.el.querySelector(s); };
+      o.dyLive = null; o.dyWarned = 0; o.dyEvStarted = {};
+    },
+    render: function (o, t) {
+      var p = o.cfg, dt = p.dt;
+      if (!dt) return false;
+      var q = o.dyQ;
+      // World mission: one clock for every server
+      var start = dt.anchor + Math.floor((t - dt.anchor) / dt.every) * dt.every;
+      var live = t < start + dt.len, next = live ? start : start + dt.every, end = next + dt.len;
+      var mType = dt.mission && dt.mission.until >= end - 1000 ? dt.mission.type : '';
+      if (p.showMission) {
+        toggleClass(q('.dy-mission'), 'dy-live', live);
+        toggleClass(q('.dy-mission'), 'dy-soon', !live && next - t <= 60000);
+        dySet(q('.dy-mission .dy-lbl'), live ? 'WORLD MISSION \u00B7 ON NOW' : 'NEXT WORLD MISSION');
+        dySet(q('.dy-mission .dy-big'), dyDur(live ? start + dt.len - t : next - t));
+        dySet(q('.dy-mission .dy-sub'), live ? esc(mType ? mType.toUpperCase() : 'GO GO GO') + ' \u00B7 LEFT'
+          : (mType ? esc(mType.toUpperCase()) + ' \u00B7 ' : '') + 'AT ' + pogoClock(next, p.hour12) + ' \u00B7 EVERY ' + Math.round(dt.every / 60000) + ' MIN');
+      }
+      // sounds (and a flash) for missions
+      if (p.sounds) {
+        if (o.dyLive === false && live) {
+          if (p.flash) localAlert({ title: 'WORLD MISSION', sub: mType ? mType.toUpperCase() : 'STARTING NOW', color: p.color, sound: p.startSound, seconds: 8 });
+          else playSound(p.startSound);
+        }
+        if (!live && p.warnSecs && next - t <= p.warnSecs * 1000 && o.dyWarned !== next && o.dyLive !== null) { o.dyWarned = next; playSound(p.warnSound); }
+      }
+      if (!live && next - t > (p.warnSecs || 0) * 1000) o.dyWarned = 0;
+      o.dyLive = live;
+      // Events
+      var occ = dt.occ || [], mains = [], minis = [], bonus = [], i, ev;
+      for (i = 0; i < occ.length; i++) {
+        ev = occ[i];
+        if (ev.e <= t) continue;
+        var on = ev.s <= t;
+        if (on) for (var b = 0; b < ev.bonus.length; b++) if (bonus.indexOf(ev.bonus[b]) < 0) bonus.push(ev.bonus[b]);
+        (ev.main ? mains : minis).push(ev);
+        // an event starting: sound (+ flash) once
+        var key = ev.id + ':' + ev.s;
+        if (on && t - ev.s < 15000 && !o.dyEvStarted[key]) {
+          o.dyEvStarted[key] = 1;
+          if (p.sounds && o.dyLive !== null) {
+            if (p.flash && ev.main) localAlert({ title: ev.n, sub: 'EVENT STARTED', color: p.color, sound: p.eventSound, seconds: 10 });
+            else playSound(p.eventSound);
+          }
+        }
+      }
+      if (p.showEvent) {
+        var cur = null, upc = null;
+        for (i = 0; i < mains.length; i++) { if (mains[i].s <= t && !cur) cur = mains[i]; if (mains[i].s > t && !upc) upc = mains[i]; }
+        var show = cur || upc;
+        toggleClass(q('.dy-event'), 'dy-live', !!cur);
+        dySet(q('.dy-event .dy-lbl'), cur ? 'GLOBAL EVENT \u00B7 ON NOW' : 'NEXT GLOBAL EVENT');
+        dySet(q('.dy-ename'), show ? esc(show.n) : 'NONE SCHEDULED');
+        dySet(q('.dy-etime'), cur ? 'ENDS IN <b>' + dyDur(cur.e - t) + '</b>' + (upc ? ' \u00B7 NEXT: ' + esc(upc.n) + ' ' + dyWhen(upc.s, t, p.hour12) : '')
+          : upc ? 'STARTS IN <b>' + dyDur(upc.s - t) + '</b> \u00B7 ' + dyWhen(upc.s, t, p.hour12) : 'ADD EVENTS IN THE ADMIN \u2192 DROID TYCOON');
+      }
+      if (p.showBonuses) {
+        var bh = '';
+        for (i = 0; i < bonus.length; i++) bh += '<span class="dy-chip">' + esc(bonus[i]) + '</span>';
+        dySet(q('.dy-bonus'), bh ? '<span class="dy-chip-lbl">BONUSES</span>' + bh : '');
+      }
+      if (p.showMinis) {
+        var mh = '', shown = 0;
+        for (i = 0; i < minis.length && shown < 3; i++) {
+          ev = minis[i];
+          if (mh.indexOf('>' + esc(ev.n) + '<') >= 0) continue;   // the next run of each only
+          shown++;
+          mh += '<div class="dy-mini' + (ev.s <= t ? ' dy-on' : '') + '"><span class="dy-mname">' + esc(ev.n) + '</span><span class="dy-mtime">' +
+            (ev.s <= t ? 'ON NOW \u00B7 ' + dyDur(ev.e - t) + ' LEFT' : dyDur(ev.s - t) + ' \u00B7 ' + dyWhen(ev.s, t, p.hour12)) + '</span></div>';
+        }
+        dySet(q('.dy-minis'), mh);
+      }
+      if (!o.dyChecked || t - o.dyChecked > 2000) {   // re-fit when the contents grow or shrink
+        o.dyChecked = t;
+        var bx = o.el.querySelector('.dy');
+        if (bx && o.dyFitKey !== o.el.clientWidth + 'x' + o.el.clientHeight + ':' + bx.innerHTML.length && (bx.firstChild.offsetHeight > o.el.clientHeight - 2 || Math.abs(bx.innerHTML.length - +(String(o.dyFitKey || '').split(':')[1] || 0)) > 40)) dyFit(o);
+      }
+      if (p.showBlueprints) {
+        var into = (t / 1000) % 3600, bp = [['KYBER', [15]], ['MYTHIC', [55]], ['STELLAR', [5, 35]]], bh2 = '';
+        for (i = 0; i < bp.length; i++) {
+          var best = 1e9;
+          for (var k = 0; k < bp[i][1].length; k++) { var diff = bp[i][1][k] * 60 - into; if (diff <= 0) diff += 3600; if (diff < best) best = diff; }
+          bh2 += '<span class="dy-bpi"><span>' + bp[i][0] + '</span> ' + dyDur(best * 1000) + '</span>';
+        }
+        dySet(q('.dy-bp'), bh2);
+      }
+      return false;
+    },
+    fit: function (o) { dyFit(o); }
+  };
+  // start from a size that suits the panel, then shrink until everything fits (bonus chips can add lines)
+  function dyFit(o) {
+    var w = o.el.clientWidth, h = o.el.clientHeight, box = o.el.querySelector('.dy');
+    if (!w || !h || !box) return;
+    var size = Math.max(9, Math.min(w * 0.045, h * 0.05, 34));
+    box.style.fontSize = size + 'px';
+    var inner = box.firstChild;
+    for (var n = 0; n < 14 && inner.offsetHeight > h - 2 && size > 7; n++) { size *= 0.92; box.style.fontSize = size + 'px'; }
+    o.dyFitKey = w + 'x' + h + ':' + box.innerHTML.length;
+  }
+
   TYPES.pogo = {
     build: function (o) {
       o.el.innerHTML = '<div class="po"><div class="po-head"><span class="po-title"></span><span class="po-page"></span></div><div class="po-list"></div></div>';

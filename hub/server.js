@@ -1310,6 +1310,91 @@ async function discordApi(req, res, parts, body) {
   return json(res, 404, { error: 'Not found' });
 }
 
+
+// ---------- Star Wars: Droid Tycoon (Fortnite) timers ----------
+// World Missions start every 35 minutes on one clock shared by every server and run for 5 minutes.
+// Blueprints land at fixed UTC minutes (Kyber :15, Mythic :55, Stellar :05 and :35).
+// Events have no public feed, so the schedule is a list kept here (editable in the admin) and seeded with the known one.
+const DT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function droidDefaults() {
+  return {
+    every: 35, length: 5,
+    anchor: Date.UTC(2026, 11, 31, 1, 55),   // a mission started at 01:55 UTC on 31 Dec 2026 (checked against droidtycoonhelper.com)
+    mission: null,                            // { type, until } - which mission is up, set from the admin when it appears
+    events: [
+      { id: 'newyear27', name: "New Year's Event", main: true, repeat: 'once', start: '2027-01-01T00:00', hours: 24, bonus: 'Hourly ball drop: 5-min Stellar/Kyber/Scourge surge, New Year 2027 Paint', on: true },
+      { id: 'scourgefri', name: 'Scourge Friday', main: true, repeat: 'weekly', day: 5, time: '05:00', hours: 24, bonus: 'Scourge droids spawn, Scourge Prime returns', on: true },
+      { id: 'advent26', name: 'Advent Calendar', main: false, repeat: 'once', start: '2026-12-04T21:00', hours: 720, bonus: 'Daily gift at the Winter Station', on: true },
+      { id: 'megathu', name: 'Mega Crate', main: false, repeat: 'weekly', day: 4, time: '15:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true },
+      { id: 'megafri', name: 'Mega Crate', main: false, repeat: 'weekly', day: 5, time: '01:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true },
+      { id: 'dancetue', name: 'Dance Party', main: false, repeat: 'weekly', day: 2, time: '15:00', hours: 3, bonus: '', on: true },
+      { id: 'dancewed', name: 'Dance Party', main: false, repeat: 'weekly', day: 3, time: '01:00', hours: 3, bonus: '', on: true }
+    ]
+  };
+}
+function droidCfg() { if (!state.droid || !Array.isArray(state.droid.events)) state.droid = droidDefaults(); return state.droid; }
+const DT_MISSIONS = ['Sarlacc Fishing', 'Destroy Rocks', 'Eliminate Stormtroopers', 'Defend the Base', 'Scourge Mission'];
+function cleanDroidEvent(e) {
+  const repeat = e.repeat === 'weekly' ? 'weekly' : 'once';
+  const out = { id: String(e.id || '').replace(/[^\w-]/g, '').slice(0, 30) || rid(), name: str(e.name || 'Event', 50), main: !!e.main, repeat,
+    hours: Math.max(0.25, Math.min(2000, Number(e.hours) || 24)), bonus: str(e.bonus || '', 160), on: e.on !== false };
+  if (repeat === 'weekly') { out.day = Math.max(0, Math.min(6, parseInt(e.day, 10) || 0)); out.time = /^\d{1,2}:\d{2}$/.test(e.time || '') ? e.time.padStart(5, '0') : '00:00'; }
+  else out.start = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.start || '') ? e.start : new Date().toISOString().slice(0, 16);
+  return out;
+}
+// Every run of every event that's on now or starts in the next `days` days (UTC times)
+function droidOccurrences(now, days) {
+  const out = [], horizon = now + days * 86400000;
+  for (const ev of droidCfg().events) {
+    if (ev.on === false) continue;
+    const dur = ev.hours * 3600000, bonus = String(ev.bonus || '').split(/\s*,\s*/).filter(Boolean);
+    const add = s => { if (s + dur > now && s < horizon) out.push({ id: ev.id, n: ev.name, main: !!ev.main, s, e: s + dur, bonus }); };
+    if (ev.repeat === 'weekly') {
+      const [h, m] = String(ev.time || '00:00').split(':').map(Number), d = new Date(now);
+      let s = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, m) - ((d.getUTCDay() - ev.day + 7) % 7) * 86400000;
+      for (s -= 7 * 86400000; s < horizon; s += 7 * 86400000) add(s);
+    } else add(Date.parse(ev.start + ':00Z'));
+  }
+  return out.sort((a, b) => a.s - b.s);
+}
+function droidPayload(now) {
+  const c = droidCfg();
+  return { every: c.every * 60000, len: c.length * 60000, anchor: c.anchor, mission: c.mission && c.mission.until > now ? c.mission : null, occ: droidOccurrences(now, 21) };
+}
+// the next / current mission window
+function droidMissionAt(now) {
+  const c = droidCfg(), every = c.every * 60000, len = c.length * 60000;
+  const start = c.anchor + Math.floor((now - c.anchor) / every) * every;
+  return now < start + len ? { start, end: start + len, live: true } : { start: start + every, end: start + every + len, live: false };
+}
+async function droidApi(req, res, parts, body) {
+  const c = droidCfg(), sub = parts[3];
+  if (req.method === 'GET') return json(res, 200, { droid: c, missions: DT_MISSIONS, next: droidMissionAt(Date.now()), occ: droidOccurrences(Date.now(), 21) });
+  if (req.method === 'PUT' && !sub) {
+    if (body.every !== undefined) c.every = Math.max(5, Math.min(240, parseInt(body.every, 10) || 35));
+    if (body.length !== undefined) c.length = Math.max(1, Math.min(60, parseInt(body.length, 10) || 5));
+    if (body.nextIn !== undefined) {   // "the next mission starts in mm:ss" from the game, to line the clock up
+      const sec = Math.max(0, Math.min(c.every * 60, Number(body.nextIn) || 0));
+      c.anchor = Date.now() + sec * 1000;
+      console.log(`[droid] world mission clock set: next one in ${Math.round(sec)} s`);
+    }
+    if (Array.isArray(body.events)) c.events = body.events.slice(0, 60).map(cleanDroidEvent);
+    if (body.reset) Object.assign(c, droidDefaults());
+    saveState(); broadcast();
+    return json(res, 200, { ok: true, droid: c, next: droidMissionAt(Date.now()), occ: droidOccurrences(Date.now(), 21) });
+  }
+  if (req.method === 'POST' && sub === 'mission') {   // which mission is up (the one running now, or the next one)
+    const type = str(body.type || '', 40), w = droidMissionAt(Date.now());
+    c.mission = type ? { type, until: w.end } : null;
+    if (type) dcLog('alerts', `🤖 Droid Tycoon world mission: **${type}**${w.live ? ' (on now)' : ''}`);
+    saveState(); broadcast();
+    return json(res, 200, { ok: true });
+  }
+  return json(res, 404, { error: 'Not found' });
+}
+// events start and end on their own, so give the screens a fresh schedule every few hours
+setInterval(() => { if (state.layouts.some(l => l.panels.some(p => p.type === 'droid')) || state.displays.some(d => d.cast && d.cast.type === 'droid')) broadcast(); }, 3 * 3600000);
+
 // ---------- Pokémon GO events (from LeekDuck.com, via the ScrapedDuck feed) ----------
 // Fetched every 2 hours (only while a screen has the panel) and kept on disk, so a short internet drop doesn't empty it.
 const POGO_URL = 'https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.min.json';
@@ -2050,6 +2135,7 @@ function payloadFor(client) {
           if (weatherCache[k] && weatherCache[k].data) weather[k] = weatherCache[k].data;
         }
       }
+      if (p.type === 'droid') p.dt = droidPayload(Date.now());
       if (p.type === 'pogo') { refreshPogo(); p.events = pogoFor(p, ptz); p.pogoAt = pogo.at; p.pogoError = pogo.list ? '' : (pogo.error || 'loading'); }
       if (p.type === 'weather' && Number.isFinite(+p.lat)) {
         const k = wKey(p.lat, p.lon);
@@ -2339,6 +2425,12 @@ function cleanPanel(p) {
       if (source === 'youtube') { out.youtube = str(p.youtube, 300); Object.assign(out, parseYouTube(p.youtube)); }
       return out;
     }
+    case 'droid':
+      return { type: 'droid', title: str(p.title === undefined ? 'DROID TYCOON' : p.title, 40), color: color(p.color || 'amber'),
+        showMission: p.showMission !== false, showEvent: p.showEvent !== false, showMinis: p.showMinis !== false, showBonuses: p.showBonuses !== false,
+        showBlueprints: !!p.showBlueprints, hour12: p.hour12 !== false,
+        sounds: p.sounds !== false, flash: p.flash !== false, warnSecs: [0, 30, 60, 120, 300].includes(+p.warnSecs) ? +p.warnSecs : 60,
+        warnSound: sound(p.warnSound || 'beep'), startSound: sound(p.startSound || 'klaxon'), eventSound: sound(p.eventSound || 'arcade') };
     case 'pogo':
       return { type: 'pogo', title: str(p.title === undefined ? 'POKÉMON GO EVENTS' : p.title, 40), days: [3, 7, 14].includes(+p.days) ? +p.days : 7,
         hide: (Array.isArray(p.hide) ? p.hide : ['season']).filter(c => POGO_CATS.includes(c)), hour12: p.hour12 !== false, images: p.images !== false,
@@ -2460,6 +2552,7 @@ async function api(req, res, parts) {
   const done = (obj) => { saveState(); broadcast(); json(res, 200, obj || { ok: true }); };
   const now = Date.now();
   if (kind === 'discord') return discordApi(req, res, parts, body);
+  if (kind === 'droid') return droidApi(req, res, parts, body);
 
   if (kind === 'state' && method === 'GET') {
     const online = {};
