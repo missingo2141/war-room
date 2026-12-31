@@ -440,3 +440,32 @@ body.redalert #redalert{ display: block; }
 .po-pic{ border-left-color: currentColor; }
 
 .po .po-row{ margin: 0; } .po .po-day{ margin-top: 0; }
+
+/* Droid Tycoon */
+.dy-in{ margin: auto 0; }   /* centred when there's room, starts at the top when there isn't */
+.dy{ height: 100%; overflow: hidden; display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e8eef5; text-align: center; padding: 0.3em; box-sizing: border-box; }
+.dy-title{ font: 1.5em "digital", monospace; letter-spacing: 0.08em; margin-bottom: 0.3em; white-space: nowrap; overflow: hidden; }
+.dy-box{ border: 1px solid rgba(255,255,255,0.12); border-radius: 0.6em; padding: 0.35em 0.5em 0.45em; margin: 0.25em 0; }
+.dy-lbl{ font-size: 0.7em; font-weight: 800; letter-spacing: 0.25em; color: rgba(255,255,255,0.55); }
+.dy-big{ font: 3.4em "digital", monospace; line-height: 1.05; color: #ffbf00; text-shadow: 0 0 0.25em rgba(255,191,0,0.45); }
+.dy-sub{ font-size: 0.72em; font-weight: 700; letter-spacing: 0.12em; color: rgba(255,255,255,0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dy-mission.dy-soon .dy-big{ color: #ff8a3d; text-shadow: 0 0 0.3em rgba(255,138,61,0.6); }
+.dy-live{ border-color: rgba(52,199,89,0.7); background: rgba(52,199,89,0.08); }
+.dy-live .dy-lbl{ color: #4cd964; }
+.dy-mission.dy-live .dy-big{ color: #4cd964; text-shadow: 0 0 0.3em rgba(76,217,100,0.6); -webkit-animation: dyPulse 1s ease-in-out infinite alternate; animation: dyPulse 1s ease-in-out infinite alternate; }
+@-webkit-keyframes dyPulse{ from{ opacity: 1; } to{ opacity: 0.55; } }
+@keyframes dyPulse{ from{ opacity: 1; } to{ opacity: 0.55; } }
+.dy-ename{ font-size: 1.25em; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dy-etime{ font-size: 0.78em; letter-spacing: 0.08em; color: rgba(255,255,255,0.75); }
+.dy-etime b{ font: 1.5em "digital", monospace; color: #ffbf00; letter-spacing: 0.04em; font-weight: normal; }
+.dy-live .dy-etime b{ color: #4cd964; }
+.dy-bonus{ margin: 0.2em 0; line-height: 1.9; }
+.dy-chip-lbl{ font-size: 0.62em; font-weight: 800; letter-spacing: 0.2em; color: rgba(255,255,255,0.5); margin-right: 0.4em; }
+.dy-chip{ display: inline-block; font-size: 0.7em; font-weight: 700; padding: 0.15em 0.6em; margin: 0 0.2em; border-radius: 1em; border: 1px solid #ffbf00; color: #ffd75e; white-space: nowrap; }
+.dy-mini{ display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: justify; -webkit-justify-content: space-between; justify-content: space-between; font-size: 0.74em; padding: 0.2em 0.4em; border-top: 1px solid rgba(255,255,255,0.07); }
+.dy-mname{ font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
+.dy-mtime{ color: rgba(255,255,255,0.7); white-space: nowrap; margin-left: 0.6em; }
+.dy-mini.dy-on .dy-mname, .dy-mini.dy-on .dy-mtime{ color: #4cd964; }
+.dy-bp{ margin-top: 0.3em; font-size: 0.72em; letter-spacing: 0.05em; }
+.dy-bpi{ display: inline-block; margin: 0 0.5em; font-family: "digital", monospace; font-size: 1.3em; color: #ffbf00; }
+.dy-bpi span{ font: 700 0.6em "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.15em; color: rgba(255,255,255,0.6); }

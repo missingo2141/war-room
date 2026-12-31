@@ -2,6 +2,11 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.19.0 — 2026-12-31
+- **Droid Tycoon timers panel** (Star Wars: Droid Tycoon in Fortnite): next World Mission countdown (they start every 35 min on one shared clock and run 5 min; green while one is on, with its type if you've set it), the next or current global event with time to start/end, bonuses running now, mini events (Mega Crate, Dance Party, Advent Calendar…) and optional Kyber/Mythic/Stellar blueprint timers. Each part can be switched off.
+- Sounds per panel: a warning before a mission (30 s–5 min), mission start (with an optional full-screen flash) and event start. All can be turned off.
+- **Admin → Droid Tycoon**: the event schedule (UTC, once or weekly, global or mini, bonuses), comes filled in with the known schedule; tap which mission is up; line the mission clock up with the game if it ever changes.
+
 ## 1.18.1 — 2026-12-17
 - **Set all Twitch channels at once** (people page → Twitch → ⚙ Set all channels): sound, time on screen, how long the sound plays, and alerts on/off for every channel in one go. Anything left on "keep each" stays as it is.
 
