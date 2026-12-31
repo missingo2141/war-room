@@ -469,3 +469,4 @@ body.redalert #redalert{ display: block; }
 .dy-bp{ margin-top: 0.3em; font-size: 0.72em; letter-spacing: 0.05em; }
 .dy-bpi{ display: inline-block; margin: 0 0.5em; font-family: "digital", monospace; font-size: 1.3em; color: #ffbf00; }
 .dy-bpi span{ font: 700 0.6em "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.15em; color: rgba(255,255,255,0.6); }
+.dy-mtime b{ font: 1.25em "digital", monospace; font-weight: normal; color: #4cd964; }

@@ -2,6 +2,11 @@
 
 The version is in `package.json`. The admin shows it in the header, each display card shows the version its iPad has loaded, and **Update** compares it with GitHub.
 
+## 1.19.1 — 2026-12-31
+- **Droid Tycoon: timers inside events.** Each event can repeat something while it runs (every N minutes, first one M minutes after it starts) with its own name and sound: the panel shows "MEGA CRATE IN 04:12" / "BALL DROP IN 06:42" and plays the sound (optionally with a flash) each time. Mega Crate (every 10 min) and the New Year's ball drop (hourly) come set up; Dance Party can be filled in once its timing is known.
+- Each event can have its own start sound too ("panel's choice" by default). The panel has new switches for sounds and flashes during events.
+- **Upload your own sounds in the admin** (Droid Tycoon → Sounds), and play them there to check. They appear in every sound list: panels, alarms, timers, Twitch alerts.
+
 ## 1.19.0 — 2026-12-31
 - **Droid Tycoon timers panel** (Star Wars: Droid Tycoon in Fortnite): next World Mission countdown (they start every 35 min on one shared clock and run 5 min; green while one is on, with its type if you've set it), the next or current global event with time to start/end, bonuses running now, mini events (Mega Crate, Dance Party, Advent Calendar…) and optional Kyber/Mythic/Stellar blueprint timers. Each part can be switched off.
 - Sounds per panel: a warning before a mission (30 s–5 min), mission start (with an optional full-screen flash) and event start. All can be turned off.
