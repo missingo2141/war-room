@@ -1322,22 +1322,32 @@ function droidDefaults() {
     anchor: Date.UTC(2026, 11, 31, 1, 55),   // a mission started at 01:55 UTC on 31 Dec 2026 (checked against droidtycoonhelper.com)
     mission: null,                            // { type, until } - which mission is up, set from the admin when it appears
     events: [
-      { id: 'newyear27', name: "New Year's Event", main: true, repeat: 'once', start: '2027-01-01T00:00', hours: 24, bonus: 'Hourly ball drop: 5-min Stellar/Kyber/Scourge surge, New Year 2027 Paint', on: true },
+      { id: 'newyear27', name: "New Year's Event", main: true, repeat: 'once', start: '2027-01-01T00:00', hours: 24, bonus: 'Hourly ball drop: 5-min Stellar/Kyber/Scourge surge, New Year 2027 Paint', on: true, every: 60, offset: 0, everyLabel: 'Ball drop', tickSound: 'arcade' },
       { id: 'scourgefri', name: 'Scourge Friday', main: true, repeat: 'weekly', day: 5, time: '05:00', hours: 24, bonus: 'Scourge droids spawn, Scourge Prime returns', on: true },
       { id: 'advent26', name: 'Advent Calendar', main: false, repeat: 'once', start: '2026-12-04T21:00', hours: 720, bonus: 'Daily gift at the Winter Station', on: true },
-      { id: 'megathu', name: 'Mega Crate', main: false, repeat: 'weekly', day: 4, time: '15:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true },
-      { id: 'megafri', name: 'Mega Crate', main: false, repeat: 'weekly', day: 5, time: '01:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true },
+      { id: 'megathu', name: 'Mega Crate', main: false, repeat: 'weekly', day: 4, time: '15:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true, every: 10, offset: 0, everyLabel: 'Mega Crate', tickSound: 'bell' },
+      { id: 'megafri', name: 'Mega Crate', main: false, repeat: 'weekly', day: 5, time: '01:00', hours: 3, bonus: 'Mega Crate every 10 min', on: true, every: 10, offset: 0, everyLabel: 'Mega Crate', tickSound: 'bell' },
       { id: 'dancetue', name: 'Dance Party', main: false, repeat: 'weekly', day: 2, time: '15:00', hours: 3, bonus: '', on: true },
       { id: 'dancewed', name: 'Dance Party', main: false, repeat: 'weekly', day: 3, time: '01:00', hours: 3, bonus: '', on: true }
     ]
   };
 }
-function droidCfg() { if (!state.droid || !Array.isArray(state.droid.events)) state.droid = droidDefaults(); return state.droid; }
+function droidCfg() {
+  if (!state.droid || !Array.isArray(state.droid.events)) state.droid = droidDefaults();
+  if (!state.droid.v2) {   // 1.19.1: fill in what happens during the built-in events, once
+    state.droid.v2 = true;
+    for (const d of droidDefaults().events) { const e = state.droid.events.find(x => x.id === d.id); if (e && e.every === undefined && d.every) Object.assign(e, { every: d.every, offset: d.offset, everyLabel: d.everyLabel, tickSound: d.tickSound }); }
+  }
+  return state.droid;
+}
 const DT_MISSIONS = ['Sarlacc Fishing', 'Destroy Rocks', 'Eliminate Stormtroopers', 'Defend the Base', 'Scourge Mission'];
 function cleanDroidEvent(e) {
   const repeat = e.repeat === 'weekly' ? 'weekly' : 'once';
   const out = { id: String(e.id || '').replace(/[^\w-]/g, '').slice(0, 30) || rid(), name: str(e.name || 'Event', 50), main: !!e.main, repeat,
-    hours: Math.max(0.25, Math.min(2000, Number(e.hours) || 24)), bonus: str(e.bonus || '', 160), on: e.on !== false };
+    hours: Math.max(0.25, Math.min(2000, Number(e.hours) || 24)), bonus: str(e.bonus || '', 160), on: e.on !== false,
+    // something that happens again and again while it runs (a crate drop, a dance, a ball drop): every N minutes from the start + offset
+    every: Math.max(0, Math.min(720, Number(e.every) || 0)), offset: Math.max(0, Math.min(720, Number(e.offset) || 0)),
+    everyLabel: str(e.everyLabel || '', 30), tickSound: e.tickSound ? sound(e.tickSound) : 'none', startSound: e.startSound ? sound(e.startSound) : '' };
   if (repeat === 'weekly') { out.day = Math.max(0, Math.min(6, parseInt(e.day, 10) || 0)); out.time = /^\d{1,2}:\d{2}$/.test(e.time || '') ? e.time.padStart(5, '0') : '00:00'; }
   else out.start = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.start || '') ? e.start : new Date().toISOString().slice(0, 16);
   return out;
@@ -1348,7 +1358,8 @@ function droidOccurrences(now, days) {
   for (const ev of droidCfg().events) {
     if (ev.on === false) continue;
     const dur = ev.hours * 3600000, bonus = String(ev.bonus || '').split(/\s*,\s*/).filter(Boolean);
-    const add = s => { if (s + dur > now && s < horizon) out.push({ id: ev.id, n: ev.name, main: !!ev.main, s, e: s + dur, bonus }); };
+    const add = s => { if (s + dur > now && s < horizon) out.push({ id: ev.id, n: ev.name, main: !!ev.main, s, e: s + dur, bonus,
+      every: (ev.every || 0) * 60000, offset: (ev.offset || 0) * 60000, lbl: ev.everyLabel || '', tick: ev.tickSound || 'none', snd: ev.startSound || '' }); };
     if (ev.repeat === 'weekly') {
       const [h, m] = String(ev.time || '00:00').split(':').map(Number), d = new Date(now);
       let s = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, m) - ((d.getUTCDay() - ev.day + 7) % 7) * 86400000;
@@ -2429,7 +2440,7 @@ function cleanPanel(p) {
       return { type: 'droid', title: str(p.title === undefined ? 'DROID TYCOON' : p.title, 40), color: color(p.color || 'amber'),
         showMission: p.showMission !== false, showEvent: p.showEvent !== false, showMinis: p.showMinis !== false, showBonuses: p.showBonuses !== false,
         showBlueprints: !!p.showBlueprints, hour12: p.hour12 !== false,
-        sounds: p.sounds !== false, flash: p.flash !== false, warnSecs: [0, 30, 60, 120, 300].includes(+p.warnSecs) ? +p.warnSecs : 60,
+        sounds: p.sounds !== false, flash: p.flash !== false, tickSounds: p.tickSounds !== false, tickFlash: !!p.tickFlash, warnSecs: [0, 30, 60, 120, 300].includes(+p.warnSecs) ? +p.warnSecs : 60,
         warnSound: sound(p.warnSound || 'beep'), startSound: sound(p.startSound || 'klaxon'), eventSound: sound(p.eventSound || 'arcade') };
     case 'pogo':
       return { type: 'pogo', title: str(p.title === undefined ? 'POKÉMON GO EVENTS' : p.title, 40), days: [3, 7, 14].includes(+p.days) ? +p.days : 7,
@@ -2547,12 +2558,24 @@ async function api(req, res, parts) {
   if (!authed(req)) return json(res, 401, { error: 'PIN required' });
   const method = req.method;
   const [, , kind, id, action, sub] = parts;
-  const isUpload = kind === 'photos' && id === 'upload';
+  const isUpload = (kind === 'photos' && id === 'upload') || kind === 'sounds';
   const body = (method === 'POST' || method === 'PUT') && !isUpload ? await readBody(req) : {};
   const done = (obj) => { saveState(); broadcast(); json(res, 200, obj || { ok: true }); };
   const now = Date.now();
   if (kind === 'discord') return discordApi(req, res, parts, body);
   if (kind === 'droid') return droidApi(req, res, parts, body);
+  if (kind === 'sounds' && method === 'POST') {
+    const name = String(new URL(req.url, 'http://x').searchParams.get('name') || '').replace(/[^\w .-]/g, '').trim().slice(0, 60);
+    if (!SOUND_EXT[path.extname(name).toLowerCase()]) return json(res, 400, { error: 'Use an MP3, WAV or M4A file' });
+    const chunks = []; let size = 0, tooBig = false;
+    await new Promise(r => { req.on('data', c => { size += c.length; if (size > 4e6) tooBig = true; else chunks.push(c); }); req.on('end', r); req.on('error', r); });
+    if (tooBig) return json(res, 400, { error: 'Sounds must be under 4 MB' });
+    fs.mkdirSync(SOUNDS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(SOUNDS_DIR, name), Buffer.concat(chunks));
+    console.log(`[sounds] added ${name}`);
+    broadcast();
+    return json(res, 200, { ok: true, sound: 'file:' + name });
+  }
 
   if (kind === 'state' && method === 'GET') {
     const online = {};

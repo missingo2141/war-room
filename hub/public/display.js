@@ -710,6 +710,17 @@
     var day = same(dd, today) ? 'TODAY' : same(dd, tomorrow) ? 'TOMORROW' : DAYS[dd.getUTCDay()] + ' ' + dd.getUTCDate() + ' ' + MONTHS[dd.getUTCMonth()];
     return day + ' ' + pogoClock(ms, h12);
   }
+  // the next repeat inside a running event (a crate drop, a dance, a ball drop), or 0
+  function dyTickAt(ev, t) {
+    if (!ev.every || t < ev.s || t >= ev.e) return 0;
+    var first = ev.s + (ev.offset || 0), k = Math.max(0, Math.ceil((t - first) / ev.every)), at = first + k * ev.every;
+    return at < ev.e ? at : 0;
+  }
+  function dyTickText(ev, t) {
+    var at = dyTickAt(ev, t);
+    var same = !ev.lbl || String(ev.lbl).toLowerCase() === String(ev.n).toLowerCase();
+    return at ? (same ? 'NEXT DROP' : esc(ev.lbl).toUpperCase()) + ' IN <b>' + dyDur(at - t) + '</b>' : '';
+  }
   function dySet(el, html) { if (el && el.innerHTML !== html) el.innerHTML = html; }
   TYPES.droid = {
     build: function (o) {
@@ -724,7 +735,7 @@
       title.style.color = c.lit; setTxt(title, p.title || '');
       if (!p.title) title.style.display = 'none';
       o.dyQ = function (s) { return o.el.querySelector(s); };
-      o.dyLive = null; o.dyWarned = 0; o.dyEvStarted = {};
+      o.dyLive = null; o.dyWarned = 0; o.dyEvStarted = {}; o.dyTicks = {};
     },
     render: function (o, t) {
       var p = o.cfg, dt = p.dt;
@@ -762,12 +773,21 @@
         (ev.main ? mains : minis).push(ev);
         // an event starting: sound (+ flash) once
         var key = ev.id + ':' + ev.s;
+        var startSnd = ev.snd || p.eventSound, justStarted = false;
         if (on && t - ev.s < 15000 && !o.dyEvStarted[key]) {
-          o.dyEvStarted[key] = 1;
+          o.dyEvStarted[key] = 1; justStarted = true;
           if (p.sounds && o.dyLive !== null) {
-            if (p.flash && ev.main) localAlert({ title: ev.n, sub: 'EVENT STARTED', color: p.color, sound: p.eventSound, seconds: 10 });
-            else playSound(p.eventSound);
+            if (p.flash && ev.main) localAlert({ title: ev.n, sub: 'EVENT STARTED', color: p.color, sound: startSnd, seconds: 10 });
+            else playSound(startSnd);
           }
+        }
+        if (on && ev.every) {   // a crate / dance / ball drop just happened?
+          var nt = dyTickAt(ev, t), was = o.dyTicks[key];
+          if (was && nt !== was && was <= t && t - was < 15000 && !justStarted && was !== ev.s && p.sounds && p.tickSounds !== false && ev.tick && ev.tick !== 'none') {
+            if (p.tickFlash) localAlert({ title: ev.lbl || ev.n, sub: 'NOW', color: p.color, sound: ev.tick, seconds: 6 });
+            else playSound(ev.tick);
+          }
+          o.dyTicks[key] = nt;
         }
       }
       if (p.showEvent) {
@@ -777,7 +797,7 @@
         toggleClass(q('.dy-event'), 'dy-live', !!cur);
         dySet(q('.dy-event .dy-lbl'), cur ? 'GLOBAL EVENT \u00B7 ON NOW' : 'NEXT GLOBAL EVENT');
         dySet(q('.dy-ename'), show ? esc(show.n) : 'NONE SCHEDULED');
-        dySet(q('.dy-etime'), cur ? 'ENDS IN <b>' + dyDur(cur.e - t) + '</b>' + (upc ? ' \u00B7 NEXT: ' + esc(upc.n) + ' ' + dyWhen(upc.s, t, p.hour12) : '')
+        dySet(q('.dy-etime'), cur ? (dyTickText(cur, t) ? dyTickText(cur, t) + ' \u00B7 ' : '') + 'ENDS IN <b>' + dyDur(cur.e - t) + '</b>' + (upc ? ' \u00B7 NEXT: ' + esc(upc.n) + ' ' + dyWhen(upc.s, t, p.hour12) : '')
           : upc ? 'STARTS IN <b>' + dyDur(upc.s - t) + '</b> \u00B7 ' + dyWhen(upc.s, t, p.hour12) : 'ADD EVENTS IN THE ADMIN \u2192 DROID TYCOON');
       }
       if (p.showBonuses) {
@@ -792,7 +812,7 @@
           if (mh.indexOf('>' + esc(ev.n) + '<') >= 0) continue;   // the next run of each only
           shown++;
           mh += '<div class="dy-mini' + (ev.s <= t ? ' dy-on' : '') + '"><span class="dy-mname">' + esc(ev.n) + '</span><span class="dy-mtime">' +
-            (ev.s <= t ? 'ON NOW \u00B7 ' + dyDur(ev.e - t) + ' LEFT' : dyDur(ev.s - t) + ' \u00B7 ' + dyWhen(ev.s, t, p.hour12)) + '</span></div>';
+            (ev.s <= t ? (dyTickText(ev, t) ? dyTickText(ev, t) + ' \u00B7 ' : 'ON NOW \u00B7 ') + dyDur(ev.e - t) + ' LEFT' : dyDur(ev.s - t) + ' \u00B7 ' + dyWhen(ev.s, t, p.hour12)) + '</span></div>';
         }
         dySet(q('.dy-minis'), mh);
       }

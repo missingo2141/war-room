@@ -872,7 +872,7 @@ function defaultPanel(type){
     age: { type, label:'Age', birth:'1990-01-01T00:00', tz:'', format:'ymd', color:'amber' },
     pogo: { type, title:'POKÉMON GO EVENTS', days:7, hide:['season'], hour12:true, images:true, pageSecs:10, color:'green' },
     droid: { type, title:'DROID TYCOON', color:'amber', showMission:true, showEvent:true, showMinis:true, showBonuses:true, showBlueprints:false, hour12:true,
-      sounds:true, flash:true, warnSecs:60, warnSound:'beep', startSound:'klaxon', eventSound:'arcade' },
+      sounds:true, flash:true, tickSounds:true, tickFlash:false, warnSecs:60, warnSound:'beep', startSound:'klaxon', eventSound:'arcade' },
     alarm: { type, alarmId:'', color:'red', showSeconds:false, dateFormat:'daydate', dateLarge:false },
     tasks: { type, listId: S.lists[0] ? S.lists[0].id : '', color:'amber', showDone:true },
     date: { type, tz:'', color:'red', showCalendar:true },
@@ -970,7 +970,8 @@ function renderPanels(){
       case 'droid': f = `<div class="row">${F.text(i,'title','Heading',p.title)}${F.color(i,p.color)}${F.check(i,'hour12','12-hour times',p.hour12 !== false)}</div>
         <div class="row"><span class="muted">Show:</span>${F.check(i,'showMission','world mission',p.showMission !== false)}${F.check(i,'showEvent','global event',p.showEvent !== false)}
           ${F.check(i,'showBonuses','bonuses running',p.showBonuses !== false)}${F.check(i,'showMinis','mini events',p.showMinis !== false)}${F.check(i,'showBlueprints','blueprint timers',!!p.showBlueprints)}</div>
-        <div class="row">${F.check(i,'sounds','sounds',p.sounds !== false)}${F.check(i,'flash','full-screen flash when a mission or event starts',p.flash !== false)}</div>
+        <div class="row">${F.check(i,'sounds','sounds',p.sounds !== false)}${F.check(i,'flash','full-screen flash when a mission or event starts',p.flash !== false)}
+          ${F.check(i,'tickSounds','sounds during events (crate drops etc.)',p.tickSounds !== false)}${F.check(i,'tickFlash','flash for those too',!!p.tickFlash)}</div>
         <div class="row">${F.select(i,'warnSecs','Warn before a mission',String(p.warnSecs === undefined ? 60 : p.warnSecs),[['0','no warning'],['30','30 s'],['60','1 min'],['120','2 min'],['300','5 min']])}
           ${F.sound(i,'warnSound','Warning sound',p.warnSound||'beep')}${F.sound(i,'startSound','Mission starts',p.startSound||'klaxon')}${F.sound(i,'eventSound','Event starts',p.eventSound||'arcade')}</div>
         <p class="muted">The schedule (events, bonuses, the mission clock) is in <a href="#droid">Droid Tycoon</a>.</p>`; break;
@@ -1526,18 +1527,32 @@ function renderDroid(force){
             : `<input type="datetime-local" data-f="start" value="${esc(e.start)}">`}</td>
         <td align="center"><input type="number" step="0.25" data-f="hours" value="${e.hours}" style="width:64px"></td>
         <td><input data-f="bonus" value="${esc(e.bonus)}" placeholder="e.g. 2x credits, 2x crafting speed" style="width:240px"></td>
-        <td><button class="small" onclick="dyDel(${i})">✕</button></td></tr>`).join('')}
+        <td><button class="small" onclick="dyDel(${i})">✕</button></td></tr>
+      <tr data-dy2="${i}"><td></td><td colspan="6" style="padding-bottom:8px"><span class="row" style="gap:6px;flex-wrap:wrap;font-size:12px">
+        <span class="muted">During it:</span><input data-f="everyLabel" value="${esc(e.everyLabel || '')}" placeholder="e.g. Mega Crate" style="width:120px">
+        <span class="muted">every</span><input type="number" data-f="every" value="${e.every || ''}" placeholder="off" style="width:56px"><span class="muted">min, first one</span>
+        <input type="number" data-f="offset" value="${e.offset || 0}" style="width:50px"><span class="muted">min after it starts · sound</span>${dySoundSel('tickSound', e.tickSound || 'none')}
+        <span class="muted">· start sound</span>${dySoundSel('startSound', e.startSound || '', true)}</span></td></tr>`).join('')}
     </table></div>
     <div class="row" style="margin-top:8px"><button class="primary" onclick="dySave()">Save events</button>
       <button class="small" onclick="if(confirm('Put back the built-in schedule and mission clock?'))dyPut({reset:true},'Schedule reset')">Reset to built-in</button></div>
+    <h3>Sounds</h3>
+    <div class="row" style="flex-wrap:wrap"><span class="muted">Your sounds:</span>${(S.soundFiles || []).map(f => `<button class="small" title="Play it here" onclick="dyHear('file:${esc(f)}')">🎵 ${esc(f)}</button>`).join('') || '<span class="muted">none yet</span>'}
+      <button class="small" onclick="$('#dy-snd').click()">⬆ Upload a sound</button><input type="file" id="dy-snd" accept=".mp3,.wav,.m4a,audio/*" style="display:none" onchange="dyUpload(this)"></div>
+    <p class="muted">MP3, WAV or M4A under 4 MB. Uploaded sounds appear in every sound list (panels, alarms, timers, Twitch alerts).</p>
     <h3>Coming up (your time)</h3>
     ${DY.occ.length ? DY.occ.slice(0, 12).map(o => `<div class="row" style="gap:8px">${o.s <= now ? '🟢' : '⏳'} <b>${esc(o.n)}</b>${o.main ? '' : ' <span class="muted">(mini)</span>'}
       <span class="muted">${dyLocal(o.s)} → ${dyLocal(o.e)}</span>${o.bonus.length ? ' · ' + o.bonus.map(esc).join(', ') : ''}</div>`).join('') : '<p class="muted">Nothing in the next 3 weeks.</p>'}
   </div>`;
 }
+function dySoundSel(f, v, panelDefault){
+  return `<select data-f="${f}">${panelDefault ? `<option value="" ${!v ? 'selected' : ''}>panel's choice</option>` : ''}${SOUNDS.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(x.startsWith('file:') ? '🎵 ' + x.slice(5) : x)}</option>`).join('')}</select>`;
+}
 function dyRows(){
   return [...document.querySelectorAll('#dy-box tr[data-dy]')].map(tr => {
-    const g = f => tr.querySelector(`[data-f="${f}"]`), e = Object.assign({}, DY.droid.events[+tr.dataset.dy]);
+    const i = +tr.dataset.dy, tr2 = document.querySelector(`#dy-box tr[data-dy2="${i}"]`);
+    const g = f => tr.querySelector(`[data-f="${f}"]`) || (tr2 && tr2.querySelector(`[data-f="${f}"]`)), e = Object.assign({}, DY.droid.events[i]);
+    if (tr2) { e.everyLabel = g('everyLabel').value; e.every = +g('every').value || 0; e.offset = +g('offset').value || 0; e.tickSound = g('tickSound').value; e.startSound = g('startSound').value; }
     e.on = g('on').checked; e.main = g('main').checked; e.name = g('name').value; e.repeat = g('repeat').value;
     e.hours = +g('hours').value; e.bonus = g('bonus').value;
     if (g('day')) { e.day = +g('day').value; e.time = g('time').value; } else if (g('start')) e.start = g('start').value;
@@ -1552,6 +1567,15 @@ function dyAdd(){ const ev = dyRows(); ev.push({ id: 'ev' + Date.now().toString(
 function dyDel(i){ const ev = dyRows(); ev.splice(i, 1); dyPut({ events: ev }, 'Removed'); }
 function dyNextIn(){ const m = String($('#dy-next').value).trim().match(/^(\d{1,2})(?::(\d{1,2}))?$/); if (!m) return toast('Type it like 12:30', true); dyPut({ nextIn: (+m[1]) * 60 + (+(m[2] || 0)) }, 'Mission clock set'); }
 function dyTiming(){ dyPut({ every: +$('#dy-every').value, length: +$('#dy-len').value }, 'Saved'); }
+async function dyUpload(inp){
+  const f = inp.files && inp.files[0]; if (!f) return;
+  try {
+    const r = await fetch('/api/sounds?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'x-pin': localStorage.getItem('wr-pin') || '', 'Content-Type': 'application/octet-stream' }, body: f });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed');
+    toast('Added ' + f.name); inp.value = ''; await load(true); renderDroid(true);
+  } catch (e) { toast(e.message, true); }
+}
+function dyHear(name){ try { new Audio('/sounds/' + encodeURIComponent(name.slice(5))).play(); } catch (e) { /* browser said no */ } }
 async function dyMission(type){ try { await api('POST', 'droid/mission', { type }); toast(type ? 'Showing ' + type : 'Cleared'); dyLoaded = 0; dyLoad(); } catch (e) { toast(e.message, true); } }
 
 // ---------------- Discord ----------------
